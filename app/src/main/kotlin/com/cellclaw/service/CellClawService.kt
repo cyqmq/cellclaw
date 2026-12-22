@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import com.cellclaw.CellClawApp
 import com.cellclaw.R
@@ -146,7 +147,7 @@ class CellClawService : Service() {
             )
         }
 
-        // Reply action via RemoteInput (shows as text field, not a button)
+        // Reply action via RemoteInput (rendered as the native inline reply field)
         val replyIntent = PendingIntent.getBroadcast(
             this, 3,
             Intent(this, NotificationActionReceiver::class.java).apply {
@@ -157,7 +158,7 @@ class CellClawService : Service() {
         val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY)
             .setLabel("问 CellClaw...")
             .build()
-        val replyAction = NotificationCompat.Action.Builder(0, "回复", replyIntent)
+        val replyAction = NotificationCompat.Action.Builder(R.drawable.ic_notification, "回复", replyIntent)
             .addRemoteInput(remoteInput)
             .build()
 
@@ -177,6 +178,18 @@ class CellClawService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+        // MessagingStyle：原生「回复」输入体验，展开通知即可见「问 CellClaw...」输入框
+        val person = Person.Builder().setName("CellClaw").build()
+        builder.setStyle(
+            NotificationCompat.MessagingStyle(person)
+                .setConversationTitle("CellClaw")
+                .addMessage(text, System.currentTimeMillis(), person)
+        )
+
+        // Android 最多显示 3 个 action —— 回复输入放第一条，保证不被截断
+        builder.addAction(replyAction)
 
         // Android shows max 3 action buttons — prioritize by state
         if (hasPendingApprovals) {
@@ -196,13 +209,10 @@ class CellClawService : Service() {
             )
             builder.addAction(0, "全部允许", approveIntent)
             builder.addAction(0, "全部拒绝", denyIntent)
-            builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
         } else {
-            builder.addAction(0, "停止", stopIntent)
             builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
             builder.addAction(0, "解释屏幕", explainIntent)
         }
-        builder.addAction(replyAction)
 
         return builder.build()
     }
