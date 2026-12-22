@@ -22,9 +22,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.cellclaw.model.ModelCompatibility
 import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ProviderPreset
 import com.cellclaw.model.ProviderPresets
+import com.cellclaw.ui.components.CellClawSwitch
 import com.cellclaw.ui.viewmodel.ModelViewModel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -85,6 +87,26 @@ fun AddModelScreen(
         advancedExpanded = p.type == "custom"
     }
 
+    val mismatchReason = remember(preset.type, modelId) {
+        ModelCompatibility.mismatchReason(preset.type, modelId)
+    }
+    val suggestedPreset = remember(preset.type, modelId) {
+        ModelCompatibility.suggestedPreset(preset.type, modelId)
+    }
+
+    fun switchToSuggestedPreset(target: ProviderPreset) {
+        // 换服务商后旧 Token 属于上一家，必须清空并重新填写
+        preset = target
+        apiFormat = target.apiFormat
+        baseUrl = target.baseUrl
+        apiKey = ""
+        fetchedModels = emptyList()
+        fetchError = null
+        testError = null
+        allowOnlySave = false
+        advancedExpanded = target.type == "custom"
+    }
+
     fun validateHeaders(raw: String): String? {
         val text = raw.trim()
         if (text.isEmpty()) return null
@@ -106,6 +128,10 @@ fun AddModelScreen(
     }
 
     fun doSave(tested: Boolean) {
+        if (mismatchReason != null) {
+            testError = mismatchReason
+            return
+        }
         val headerCheck = validateHeaders(customHeaders)
         if (headerCheck != null) {
             headersError = headerCheck
@@ -136,6 +162,7 @@ fun AddModelScreen(
         if (apiKey.isBlank()) { testError = "请填写 API Token"; return }
         if (modelId.isBlank()) { testError = "请先选择或填写模型 ID"; return }
         if (baseUrl.isBlank()) { testError = "请填写 API 地址"; return }
+        if (mismatchReason != null) { testError = mismatchReason; return }
         val headerCheck = validateHeaders(customHeaders)
         if (headerCheck != null) {
             headersError = headerCheck
@@ -234,13 +261,31 @@ fun AddModelScreen(
             // 3. 模型
             OutlinedTextField(
                 value = modelId,
-                onValueChange = { modelId = it },
+                onValueChange = {
+                    modelId = it
+                    testError = null
+                    allowOnlySave = false
+                },
                 label = { Text("模型 ID *") },
                 placeholder = { Text(modelExample(preset.type)) },
-                supportingText = { Text("必填 · 不确定时点下方「拉取模型列表」自动获取") },
+                isError = mismatchReason != null,
+                supportingText = {
+                    Text(
+                        mismatchReason
+                            ?: "必填 · 不确定时点下方「拉取模型列表」自动获取"
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
+            if (mismatchReason != null && suggestedPreset != null) {
+                OutlinedButton(
+                    onClick = { switchToSuggestedPreset(suggestedPreset) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("改用「${suggestedPreset.displayName}」并重新填写 Token")
+                }
+            }
             OutlinedButton(
                 onClick = {
                     if (baseUrl.isBlank()) { fetchError = "请先填写 API 地址"; return@OutlinedButton }
@@ -523,7 +568,7 @@ private fun CapabilitySwitchRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        CellClawSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

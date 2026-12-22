@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import com.cellclaw.config.AppConfig
 import com.cellclaw.config.SecureKeyStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -31,21 +34,41 @@ class ModelRepository @Inject constructor(
 
     @Volatile private var cache: List<ModelConfig>? = null
     @Volatile private var activeId: String? = null
+    private var cacheLoaded = false
+
+    private val _revision = MutableStateFlow(0)
+    /** 模型列表 / 当前模型的变更通知，供多个页面同时订阅 */
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
+    private fun markChanged() {
+        _revision.value = _revision.value + 1
+    }
 
     private fun loadCache() {
-        if (cache != null) return
+        if (cacheLoaded) return
         val raw = prefs.getString(KEY_MODELS, null)
-        cache = if (raw.isNullOrBlank()) {
-            migrateLegacy().also { persist(it, activeId) }
+        val initialActive = prefs.getString(KEY_ACTIVE, null)
+        val decoded: List<ModelConfig>
+        val migrated: Boolean
+        if (raw.isNullOrBlank()) {
+            decoded = migrateLegacy()
+            migrated = decoded.isNotEmpty()
         } else {
-            try {
+            decoded = try {
                 json.decodeFromString(ListSerializer(ModelConfig.serializer()), raw)
             } catch (_: Exception) { emptyList() }
+            migrated = false
         }
-        activeId = prefs.getString(KEY_ACTIVE, null)
-        if (activeId != null && cache?.none { it.id == activeId } == true) {
-            activeId = null
-            prefs.edit().remove(KEY_ACTIVE).apply()
+        // 修复历史遗留的「服务商 / 模型」串台配置（如 DeepSeek 服务商挂 claude 模型）
+        val repaired = decoded.map { ModelCompatibility.repair(it) }
+        val changed = migrated || repaired != decoded
+        cache = repaired
+        cacheLoaded = true
+        activeId = initialActive?.takeIf { id -> repaired.any { it.id == id } }
+            ?: if (migrated) repaired.firstOrNull()?.id else null
+        val activeChanged = activeId != initialActive
+        if (changed || activeChanged || raw == null) {
+            persist(repaired, activeId)
         }
     }
 
@@ -60,10 +83,10 @@ class ModelRepository @Inject constructor(
             val model = ModelConfig(
                 id = UUID.randomUUID().toString(),
                 providerType = type,
-                modelId = appConfig.model,
+                modelId = ModelCompatibility.resolvedModelId(type, appConfig.model),
                 baseUrl = preset?.baseUrl ?: "https://api.openai.com/v1",
                 apiFormat = preset?.apiFormat ?: "openai",
-                tested = true
+                tested = false
             )
             // 迁移时把 key 从 provider 键转移到模型 id 键
             secureKeyStore.storeApiKey(model.id, key)
@@ -83,6 +106,7 @@ class ModelRepository @Inject constructor(
         } else {
             prefs.edit().putString(KEY_ACTIVE, active).apply()
         }
+        markChanged()
     }
 
     fun models(): List<ModelConfig> {
@@ -155,6 +179,7 @@ class ModelRepository @Inject constructor(
 
     fun storeApiKey(model: ModelConfig, key: String) {
         secureKeyStore.storeApiKey(model.id, key)
+        markChanged()
     }
 
     companion object {

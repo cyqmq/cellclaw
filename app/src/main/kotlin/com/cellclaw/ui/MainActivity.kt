@@ -86,6 +86,12 @@ class MainActivity : ComponentActivity() {
                     NavHost(navController = navController, startDestination = startDest) {
                         composable("setup") {
                             SetupScreen(
+                                onStartOverlay = {
+                                    if (Settings.canDrawOverlays(this@MainActivity)) {
+                                        appConfig.overlayEnabled = true
+                                        OverlayService.showPanel(this@MainActivity)
+                                    }
+                                },
                                 onComplete = {
                                     appConfig.isSetupComplete = true
                                     startService()
@@ -133,8 +139,12 @@ class MainActivity : ComponentActivity() {
                                 onBack = { navController.popBackStack() },
                                 onOpenModels = { navController.navigate("model_settings") },
                                 onOpenApprovals = { navController.navigate("settings_approvals") },
-                                onOpenAbout = { navController.navigate("about") }
+                                onOpenAbout = { navController.navigate("about") },
+                                onOpenOverlayCustomize = { navController.navigate("overlay_settings") }
                             )
+                        }
+                        composable("overlay_settings") {
+                            OverlayCustomizeScreen(onBack = { navController.popBackStack() })
                         }
                         composable("about") {
                             AboutScreen(onBack = { navController.popBackStack() })
@@ -185,6 +195,13 @@ class MainActivity : ComponentActivity() {
                                         ?.set(
                                             com.cellclaw.ui.viewmodel.ChatViewModel.KEY_PENDING_PROMPT,
                                             com.cellclaw.skills.skillExamplePrompt(skill)
+                                        )
+                                    // 技能页的「试着运行」已做过真实读取/风险确认，聊天页直接提交
+                                    navController.previousBackStackEntry
+                                        ?.savedStateHandle
+                                        ?.set(
+                                            com.cellclaw.ui.viewmodel.ChatViewModel.KEY_PENDING_PROMPT_CONFIRMED,
+                                            true
                                         )
                                     navController.popBackStack()
                                 }

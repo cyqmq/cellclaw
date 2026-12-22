@@ -12,6 +12,7 @@ class BubbleTouchListener(
     private val onTap: () -> Unit,
     private val onDoubleTap: (() -> Unit)? = null,
     private val onDrag: ((x: Int, y: Int) -> Unit)? = null,
+    private val onDragEnd: ((x: Int, y: Int) -> Unit)? = null,
     private val onLongPress: (() -> Unit)? = null
 ) : View.OnTouchListener {
 
@@ -61,6 +62,9 @@ class BubbleTouchListener(
             }
             MotionEvent.ACTION_UP -> {
                 view.removeCallbacks(pendingLongPress)
+                if (isDragging) {
+                    onDragEnd?.invoke(layoutParams.x, layoutParams.y)
+                }
                 if (!isDragging && !longPressTriggered) {
                     val now = System.currentTimeMillis()
                     if (now - lastTapTime < DOUBLE_TAP_TIMEOUT) {
@@ -73,6 +77,14 @@ class BubbleTouchListener(
                         view.postDelayed(pendingSingleTap, DOUBLE_TAP_TIMEOUT)
                     }
                 }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                view.removeCallbacks(pendingLongPress)
+                if (isDragging) {
+                    onDragEnd?.invoke(layoutParams.x, layoutParams.y)
+                }
+                isDragging = false
                 return true
             }
         }

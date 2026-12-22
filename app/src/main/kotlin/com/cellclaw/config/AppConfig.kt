@@ -53,6 +53,51 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("overlay_enabled", false)
         set(value) = prefs.edit().putBoolean("overlay_enabled", value).apply()
 
+    /** 首次引导选择的使用方式：inapp / full */
+    var onboardingMode: String
+        get() = prefs.getString("onboarding_mode", "") ?: ""
+        set(value) = prefs.edit().putString("onboarding_mode", value).apply()
+
+    /** 悬浮窗外观与交互偏好（在应用内可视化调整） */
+    var overlayOpacity: Float
+        get() = prefs.getFloat("overlay_opacity", 0.94f)
+        set(value) = prefs.edit().putFloat("overlay_opacity", value.coerceIn(0.55f, 1f)).apply()
+
+    var overlayPanelWidthDp: Int
+        get() = prefs.getInt("overlay_panel_width_dp", 300)
+        set(value) = prefs.edit().putInt("overlay_panel_width_dp", value.coerceIn(248, 380)).apply()
+
+    var overlayX: Int
+        get() = prefs.getInt("overlay_x", -1)
+        set(value) = prefs.edit().putInt("overlay_x", value).apply()
+
+    var overlayY: Int
+        get() = prefs.getInt("overlay_y", -1)
+        set(value) = prefs.edit().putInt("overlay_y", value).apply()
+
+    var overlayPanelX: Int
+        get() = prefs.getInt("overlay_panel_x", -1)
+        set(value) = prefs.edit().putInt("overlay_panel_x", value).apply()
+
+    var overlayPanelY: Int
+        get() = prefs.getInt("overlay_panel_y", -1)
+        set(value) = prefs.edit().putInt("overlay_panel_y", value).apply()
+
+    /** 默认仅显示悬浮球（false）还是直接展开迷你工作台（true） */
+    var overlayStartExpanded: Boolean
+        get() = prefs.getBoolean("overlay_start_expanded", false)
+        set(value) = prefs.edit().putBoolean("overlay_start_expanded", value).apply()
+
+    /** 拖动结束后是否自动吸附到左右屏幕边缘 */
+    var overlayEdgeSnap: Boolean
+        get() = prefs.getBoolean("overlay_edge_snap", true)
+        set(value) = prefs.edit().putBoolean("overlay_edge_snap", value).apply()
+
+    /** 首次引导的全场景演示是否已看 */
+    var overlayDemoSeen: Boolean
+        get() = prefs.getBoolean("overlay_demo_seen", false)
+        set(value) = prefs.edit().putBoolean("overlay_demo_seen", value).apply()
+
     /** 通知栏提问：在常驻通知里直接输入问题与 CellClaw 对话 */
     var notificationReplyEnabled: Boolean
         get() = prefs.getBoolean("notification_reply_enabled", true)

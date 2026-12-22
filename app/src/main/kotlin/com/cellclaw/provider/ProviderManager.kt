@@ -69,11 +69,12 @@ class ProviderManager @Inject constructor(
 
     /** 用模型配置（baseUrl/格式/模型 ID/密钥）配置 Provider */
     private fun configureModel(provider: Provider, model: com.cellclaw.model.ModelConfig) {
-        val apiKey = modelRepository.apiKeyFor(model) ?: return
-        when (model.apiFormat) {
-            "anthropic" -> (provider as? AnthropicProvider)?.configure(apiKey, model.modelId)
-            "gemini" -> (provider as? GeminiProvider)?.configure(apiKey, model.modelId)
-            else -> (provider as? OpenAIProvider)?.configure(apiKey, model.modelId, model.baseUrl)
+        val effective = com.cellclaw.model.ModelCompatibility.repair(model)
+        val apiKey = modelRepository.apiKeyFor(effective) ?: return
+        when (effective.apiFormat) {
+            "anthropic" -> (provider as? AnthropicProvider)?.configure(apiKey, effective.modelId)
+            "gemini" -> (provider as? GeminiProvider)?.configure(apiKey, effective.modelId)
+            else -> (provider as? OpenAIProvider)?.configure(apiKey, effective.modelId, effective.baseUrl)
         }
     }
 
@@ -143,7 +144,8 @@ class ProviderManager @Inject constructor(
 
     private fun configureProvider(type: String, provider: Provider) {
         val apiKey = secureKeyStore.getApiKey(type) ?: return
-        val model = appConfig.model
+        val configuredModel = appConfig.model
+        val model = com.cellclaw.model.ModelCompatibility.resolvedModelId(type, configuredModel)
         when (provider) {
             is AnthropicProvider -> provider.configure(apiKey, model)
             is OpenAIProvider -> provider.configure(

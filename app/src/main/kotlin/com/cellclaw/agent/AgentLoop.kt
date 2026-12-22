@@ -48,16 +48,21 @@ class AgentLoop @Inject constructor(
     private var currentSkill: Skill? = null
 
     fun submitMessage(text: String) {
+        submitContent(text, listOf(ContentBlock.Text(text)))
+    }
+
+    /** 提交带图片等多媒体内容的消息；displayText 用于会话记录与界面展示 */
+    fun submitContent(displayText: String, content: List<ContentBlock>) {
         currentJob?.cancel()
-        val activeSkill = skillRegistry.findByTrigger(text)
+        val activeSkill = skillRegistry.findByTrigger(displayText)
         currentSkill = activeSkill
         currentJob = scope.launch {
             try {
                 isHeartbeatRun = false
                 _state.value = AgentState.THINKING
-                conversationHistory.add(Message.user(text))
-                conversationStore.addMessage("user", text)
-                _events.emit(AgentEvent.UserMessage(text))
+                conversationHistory.add(Message(Role.USER, content))
+                conversationStore.addMessage("user", displayText)
+                _events.emit(AgentEvent.UserMessage(displayText))
                 runAgentLoop(activeSkill)
             } catch (e: CancellationException) {
                 _state.value = AgentState.IDLE
@@ -299,16 +304,13 @@ class AgentLoop @Inject constructor(
     private suspend fun checkApproval(toolName: String, params: JsonObject, activeSkill: Skill?): Boolean {
         val configured = autonomyPolicy.getPolicy(toolName)
         val meta = ToolCatalog.meta(toolName)
-        // 技能安全护栏：运行技能期间，即使全局为「全自动」，高危工具也必须先征求同意
-        val forcedBySkill = activeSkill != null &&
-            configured == ToolApprovalPolicy.AUTO &&
-            meta.risk == ToolRisk.HIGH
-        val effective = if (forcedBySkill) ToolApprovalPolicy.ASK else configured
+        val decision = SkillToolGuard.decide(configured, toolName, activeSkill)
 
-        return when (effective) {
-            ToolApprovalPolicy.AUTO -> true
-            ToolApprovalPolicy.DENY -> false
-            ToolApprovalPolicy.ASK -> {
+        return when (decision) {
+            SkillToolGuard.Decision.ALLOW -> true
+            SkillToolGuard.Decision.DENY -> false
+            SkillToolGuard.Decision.ASK -> {
+                val forcedBySkill = SkillToolGuard.forcedAskBySkill(configured, toolName, activeSkill)
                 _state.value = AgentState.WAITING_APPROVAL
                 val description = if (forcedBySkill) {
                     "技能「${activeSkill!!.name}」需要执行高危操作「${meta.title}」。即使全局为「全自动」，也会先征求你的同意。"

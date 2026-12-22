@@ -30,6 +30,8 @@ class SetupViewModel @Inject constructor(
     fun selectProvider(type: String) {
         _selectedProvider.value = type
         providerManager.switchProvider(type)
+        // 切换服务商时同步该服务商的默认模型，避免保留上一家的模型 ID（如 DeepSeek 挂 claude）
+        defaultModel(type).takeIf { it.isNotBlank() }?.let { appConfig.model = it }
     }
 
     fun saveApiKey(provider: String, apiKey: String) {
@@ -38,6 +40,22 @@ class SetupViewModel @Inject constructor(
 
     fun saveUserName(name: String) {
         appConfig.userName = name
+    }
+
+    fun setOnboardingMode(mode: String) {
+        appConfig.onboardingMode = mode
+        if (mode == "inapp") {
+            // 仅应用内使用：不开启全场景入口，后续可在设置中单独打开
+            appConfig.overlayEnabled = false
+        }
+    }
+
+    fun markOverlayDemoSeen() {
+        appConfig.overlayDemoSeen = true
+    }
+
+    fun enableNotificationReply() {
+        appConfig.notificationReplyEnabled = true
     }
 
     fun selectProfile(profile: PermissionProfile) {

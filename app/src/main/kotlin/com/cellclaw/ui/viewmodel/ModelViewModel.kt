@@ -24,6 +24,13 @@ class ModelViewModel @Inject constructor(
     private val _activeId = MutableStateFlow(repository.activeModelId())
     val activeId: StateFlow<String?> = _activeId.asStateFlow()
 
+    init {
+        // 多个页面各自持有 ViewModel，订阅仓库变更保证列表实时刷新
+        viewModelScope.launch {
+            repository.revision.collect { refresh() }
+        }
+    }
+
     fun refresh() {
         _models.value = repository.models()
         _activeId.value = repository.activeModelId()
@@ -31,7 +38,7 @@ class ModelViewModel @Inject constructor(
 
     fun setActive(id: String) {
         repository.setActive(id)
-        _activeId.value = id
+        refresh()
     }
 
     fun removeModel(id: String) {
@@ -61,4 +68,19 @@ class ModelViewModel @Inject constructor(
     /** 测试连接 */
     suspend fun testConnection(baseUrl: String, apiKey: String, apiFormat: String, modelId: String) =
         apiTester.test(baseUrl, apiKey, apiFormat, modelId)
+
+    /** 对已保存模型测试连接，并更新测试状态 */
+    suspend fun testSavedModel(model: ModelConfig): Result<String> {
+        val key = repository.apiKeyFor(model)
+            ?: return Result.failure(IllegalStateException("尚未保存 API Token，请删除后重新添加模型并填写 Token"))
+        val result = apiTester.test(model.baseUrl, key, model.apiFormat, model.modelId)
+        result.onSuccess {
+            repository.updateModel(model.copy(tested = true))
+        }
+        result.onFailure {
+            repository.updateModel(model.copy(tested = false))
+        }
+        refresh()
+        return result
+    }
 }

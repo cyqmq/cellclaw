@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +32,7 @@ import com.cellclaw.agent.ToolRisk
 import com.cellclaw.skills.Skill
 import com.cellclaw.skills.SkillCategories
 import com.cellclaw.skills.SkillRisk
+import com.cellclaw.ui.components.CellClawSwitch
 import com.cellclaw.ui.viewmodel.SkillsViewModel
 
 private data class SkillTemplate(
@@ -80,7 +82,7 @@ private val skillTemplates = listOf(
  * - 试着运行、编辑、复制、恢复默认、删除（二次确认）
  * - 新建技能支持模板与可视化选择工具，不需要手写提示词
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SkillsScreen(
     onBack: () -> Unit,
@@ -94,6 +96,8 @@ fun SkillsScreen(
     var editingSkill by remember { mutableStateOf<Skill?>(null) }
     var deleteTarget by remember { mutableStateOf<Skill?>(null) }
     var restoreTarget by remember { mutableStateOf<Skill?>(null) }
+    var runTarget by remember { mutableStateOf<Skill?>(null) }
+    var safetyExpanded by rememberSaveable { mutableStateOf(false) }
 
     val categories = remember(skills) {
         (SkillCategories.builtIn + skills.map { it.category })
@@ -113,7 +117,6 @@ fun SkillsScreen(
                     skill.tools.any { ToolCatalog.meta(it).title.contains(q, true) })
         }
     }
-    val grouped = filtered.groupBy { it.category }
     val enabledCount = skills.count { it.enabled }
     val profile = viewModel.permissionProfile
 
@@ -145,53 +148,79 @@ fun SkillsScreen(
         ) {
             item {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Default.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(7.dp))
                             Text(
                                 "说一句话，让 CellClaw 替你完成",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                         Text(
-                            "已启用 $enabledCount / ${skills.size} 个技能 · 当前全局权限：${profile.displayName}",
+                            "已启用 $enabledCount / ${skills.size} · 当前权限：${profile.displayName}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { safetyExpanded = !safetyExpanded }
+                                .padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.Top
+                            Icon(
+                                Icons.Default.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                "安全规则：高危工具始终逐项询问，「拒绝」始终生效",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                if (safetyExpanded) "收起" else "细则",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (safetyExpanded) {
+                            Column(
+                                modifier = Modifier.padding(top = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Shield,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "即使全局设为「全自动」，运行技能时发送消息、截屏、执行脚本等高风险操作也会先询问你。",
+                                    "· 运行技能前：高风险技能会先请你确认再开始。",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "· 运行中：技能用到高危工具（发送消息、截屏、执行脚本等）时，即使全局为「全自动」也会逐项停下来问你。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "· 你设为「拒绝」的工具始终拒绝；敏感读取（短信、通知、剪贴板等）按当前权限策略执行。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -265,40 +294,16 @@ fun SkillsScreen(
                 }
             }
 
-            for (category in categories) {
-                val group = grouped[category] ?: continue
-                item(key = "header_$category") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp, start = 4.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            category,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "${group.size} 个",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                items(group, key = { it.id }) { skill ->
-                    SkillCard(
-                        skill = skill,
-                        onToggle = { viewModel.setEnabled(skill.id, it) },
-                        onRun = { onRunSkill(skill) },
-                        onEdit = { editingSkill = skill },
-                        onDuplicate = { viewModel.duplicateSkill(skill.id) },
-                        onRestore = { restoreTarget = skill },
-                        onDelete = { deleteTarget = skill }
-                    )
-                }
+            items(filtered, key = { it.id }) { skill ->
+                SkillCard(
+                    skill = skill,
+                    onToggle = { viewModel.setEnabled(skill.id, it) },
+                    onRun = { runTarget = skill },
+                    onEdit = { editingSkill = skill },
+                    onDuplicate = { viewModel.duplicateSkill(skill.id) },
+                    onRestore = { restoreTarget = skill },
+                    onDelete = { deleteTarget = skill }
+                )
             }
         }
     }
@@ -362,8 +367,77 @@ fun SkillsScreen(
             }
         )
     }
+
+    // 试着运行前先说明会真实读取哪些数据，并给出取消路径
+    runTarget?.let { target ->
+        val realTools = target.riskTools
+        val hasRealAccess = realTools.isNotEmpty()
+        AlertDialog(
+            onDismissRequest = { runTarget = null },
+            icon = {
+                Icon(
+                    if (target.risk == SkillRisk.HIGH) Icons.Default.Shield else Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = if (target.risk == SkillRisk.HIGH) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("运行「${target.name}」？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (hasRealAccess) {
+                        Text(
+                            "这不是预演：会真实读取设备上的内容。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "会用到：${realTools.joinToString("、") { it.title }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "会把技能步骤作为指令发给当前模型，由模型生成回复；不会自动修改数据。",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Text(
+                        if (target.risk == SkillRisk.HIGH) {
+                            "此技能包含发送、截屏或脚本类操作：现在可取消；开始后遇到高危操作仍会逐项停下来征求你的同意，也可以随时在聊天页点停止。"
+                        } else {
+                            "开始后可以随时在聊天页点停止；如果执行中碰到高危操作，仍会先停下来征求你的同意。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val skill = target
+                        runTarget = null
+                        onRunSkill(skill)
+                    },
+                    colors = if (target.risk == SkillRisk.HIGH) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    } else ButtonDefaults.buttonColors()
+                ) {
+                    Text(if (hasRealAccess) "真实读取并运行" else "发送给模型")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { runTarget = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SkillCard(
     skill: Skill,
@@ -428,21 +502,16 @@ private fun SkillCard(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Switch(checked = skill.enabled, onCheckedChange = onToggle)
+                CellClawSwitch(checked = skill.enabled, onCheckedChange = onToggle)
             }
 
             if (skill.triggers.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val shown = if (expanded) skill.triggers else skill.triggers.take(3)
-                    shown.forEach { trigger -> TriggerChip("说「$trigger」") }
-                    if (!expanded && skill.triggers.size > 3) {
-                        TriggerChip("+${skill.triggers.size - 3}")
-                    }
+                    skill.triggers.forEach { trigger -> TriggerChip("说「$trigger」") }
                 }
             }
 
@@ -727,18 +796,10 @@ private fun SkillSafetyStrip(skill: Skill) {
             fg = MaterialTheme.colorScheme.onSurfaceVariant
         }
     }
-    val title = when (risk) {
-        SkillRisk.HIGH -> "此技能声明需批准"
-        SkillRisk.MEDIUM -> "敏感权限"
-        SkillRisk.LOW -> "只读或基础能力"
-    }
-    val message = when (risk) {
-        SkillRisk.HIGH ->
-            "运行前会二次确认；发送消息、截屏、执行脚本等高危操作始终先询问你，即使全局为「全自动」。"
-        SkillRisk.MEDIUM ->
-            "会读取敏感信息，按权限设置逐项处理；不会自动发送消息或修改数据。"
-        SkillRisk.LOW ->
-            "不发送消息，也不修改任何数据。"
+    val summary = when (risk) {
+        SkillRisk.HIGH -> "运行前需确认 · 高危工具执行时逐项询问（全自动也一样）"
+        SkillRisk.MEDIUM -> "会读取敏感信息 · 按权限策略执行，不直接替你发送"
+        SkillRisk.LOW -> "只读 / 基础能力 · 按权限策略执行"
     }
     val icon = when (risk) {
         SkillRisk.HIGH -> Icons.Default.Shield
@@ -753,44 +814,22 @@ private fun SkillSafetyStrip(skill: Skill) {
         } else null,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = fg,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = fg
-                    )
-                    Text(
-                        message,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = fg
-                    )
-                }
-            }
-            if (skill.riskTools.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    for (meta in skill.riskTools) {
-                        CapabilityBadge(meta)
-                    }
-                }
-            }
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg
+            )
         }
     }
 }

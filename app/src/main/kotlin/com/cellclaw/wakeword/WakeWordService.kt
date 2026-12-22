@@ -191,13 +191,13 @@ class WakeWordService : Service() {
             val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
             manager.notify(NOTIFICATION_ID, buildNotification("Wake word detected! Listening..."))
 
-            // Start voice recognition
-            voiceManager.startListening()
+            // Start voice recognition (dedicated purpose so chat mic doesn't auto-send it)
+            voiceManager.startListening("wake")
         }
 
         // Wait for recognized text with timeout
         val text = withTimeoutOrNull(COMMAND_TIMEOUT_MS) {
-            voiceManager.recognizedText.first()
+            voiceManager.recognitions.first { it.purpose == "wake" }.text
         }
 
         if (!text.isNullOrBlank()) {

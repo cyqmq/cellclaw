@@ -290,6 +290,7 @@ class CellClawAccessibility : AccessibilityService() {
                 put("editable", node.isEditable)
                 put("scrollable", node.isScrollable)
                 put("checked", node.isChecked)
+                put("password", node.isPassword)
                 putJsonObject("bounds") {
                     put("left", bounds.left)
                     put("top", bounds.top)

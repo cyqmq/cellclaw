@@ -61,6 +61,18 @@ class SettingsViewModel @Inject constructor(
     private val _overlayEnabled = MutableStateFlow(appConfig.overlayEnabled)
     val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
 
+    private val _overlayOpacity = MutableStateFlow(appConfig.overlayOpacity)
+    val overlayOpacity: StateFlow<Float> = _overlayOpacity.asStateFlow()
+
+    private val _overlayPanelWidthDp = MutableStateFlow(appConfig.overlayPanelWidthDp)
+    val overlayPanelWidthDp: StateFlow<Int> = _overlayPanelWidthDp.asStateFlow()
+
+    private val _overlayStartExpanded = MutableStateFlow(appConfig.overlayStartExpanded)
+    val overlayStartExpanded: StateFlow<Boolean> = _overlayStartExpanded.asStateFlow()
+
+    private val _overlayEdgeSnap = MutableStateFlow(appConfig.overlayEdgeSnap)
+    val overlayEdgeSnap: StateFlow<Boolean> = _overlayEdgeSnap.asStateFlow()
+
     private val _notificationReplyEnabled = MutableStateFlow(appConfig.notificationReplyEnabled)
     val notificationReplyEnabled: StateFlow<Boolean> = _notificationReplyEnabled.asStateFlow()
 
@@ -131,6 +143,41 @@ class SettingsViewModel @Inject constructor(
     fun setOverlayEnabled(enabled: Boolean) {
         appConfig.overlayEnabled = enabled
         _overlayEnabled.value = enabled
+    }
+
+    fun setOverlayOpacity(value: Float) {
+        appConfig.overlayOpacity = value
+        _overlayOpacity.value = appConfig.overlayOpacity
+    }
+
+    fun setOverlayPanelWidthDp(value: Int) {
+        appConfig.overlayPanelWidthDp = value
+        _overlayPanelWidthDp.value = appConfig.overlayPanelWidthDp
+    }
+
+    fun setOverlayStartExpanded(enabled: Boolean) {
+        appConfig.overlayStartExpanded = enabled
+        _overlayStartExpanded.value = enabled
+    }
+
+    fun setOverlayEdgeSnap(enabled: Boolean) {
+        appConfig.overlayEdgeSnap = enabled
+        _overlayEdgeSnap.value = enabled
+    }
+
+    fun resetOverlayPositions() {
+        appConfig.overlayX = -1
+        appConfig.overlayY = -1
+        appConfig.overlayPanelX = -1
+        appConfig.overlayPanelY = -1
+    }
+
+    fun refreshOverlayConfig() {
+        _overlayEnabled.value = appConfig.overlayEnabled
+        _overlayOpacity.value = appConfig.overlayOpacity
+        _overlayPanelWidthDp.value = appConfig.overlayPanelWidthDp
+        _overlayStartExpanded.value = appConfig.overlayStartExpanded
+        _overlayEdgeSnap.value = appConfig.overlayEdgeSnap
     }
 
     fun setNotificationReplyEnabled(enabled: Boolean) {

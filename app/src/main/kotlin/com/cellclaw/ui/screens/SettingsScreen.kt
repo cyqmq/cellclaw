@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
+import com.cellclaw.ui.components.CellClawSwitch
 import com.cellclaw.ui.viewmodel.ModelViewModel
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 import com.cellclaw.wakeword.WakeWordService
@@ -55,6 +57,7 @@ fun SettingsScreen(
     onOpenModels: () -> Unit,
     onOpenApprovals: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenOverlayCustomize: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     modelViewModel: ModelViewModel = hiltViewModel()
 ) {
@@ -72,6 +75,8 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var hasNotificationPermission by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
+    var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var awaitingOverlayGrant by rememberSaveable { mutableStateOf(false) }
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -86,6 +91,15 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = isNotificationPermissionGranted(context)
+                overlayGranted = Settings.canDrawOverlays(context)
+                if (awaitingOverlayGrant && overlayGranted) {
+                    awaitingOverlayGrant = false
+                    viewModel.setOverlayEnabled(true)
+                    ContextCompat.startForegroundService(
+                        context,
+                        Intent(context, OverlayService::class.java)
+                    )
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -212,31 +226,46 @@ fun SettingsScreen(
                 )
                 SettingSwitchRow(
                     label = "悬浮球",
-                    checked = overlayEnabled,
+                    checked = overlayEnabled && overlayGranted,
                     onCheckedChange = { enabled ->
                         if (enabled && !Settings.canDrawOverlays(context)) {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
+                            awaitingOverlayGrant = true
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
                             )
-                            context.startActivity(intent)
+                        } else if (enabled) {
+                            viewModel.setOverlayEnabled(true)
+                            ContextCompat.startForegroundService(
+                                context,
+                                Intent(context, OverlayService::class.java)
+                            )
                         } else {
-                            viewModel.setOverlayEnabled(enabled)
-                            if (enabled) {
-                                context.startForegroundService(
-                                    Intent(context, OverlayService::class.java)
-                                )
-                            } else {
-                                context.stopService(
-                                    Intent(context, OverlayService::class.java)
-                                )
-                            }
+                            viewModel.setOverlayEnabled(false)
+                            context.stopService(Intent(context, OverlayService::class.java))
                         }
                     },
-                    subtitle = "可拖动的悬浮球，在其他应用上层快速操作",
-                    showError = overlayEnabled && !Settings.canDrawOverlays(context),
-                    errorText = "需要悬浮窗权限，点击开关去授权。"
+                    subtitle = "半透明悬浮球 + 迷你工作台，不离开当前应用直接问",
+                    showError = overlayEnabled && !overlayGranted,
+                    errorText = "需要悬浮窗权限，点击这里去授权。"
                 )
+                OutlinedButton(
+                    onClick = onOpenOverlayCustomize,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("自定义悬浮窗外观、大小与默认形态")
+                }
                 SettingSwitchRow(
                     label = "通知栏提问",
                     checked = notificationReplyEnabled,
@@ -263,7 +292,7 @@ fun SettingsScreen(
                             }
                         }
                     },
-                    subtitle = "在常驻通知里直接输入问题并收到回复，无需打开应用；若看不到输入框，请在系统通知设置里把 CellClaw 的通知样式改为原生样式",
+                    subtitle = "通知栏常驻，直接输入问题与看回复",
                     showError = notificationReplyEnabled && !hasNotificationPermission,
                     errorText = "需要通知权限才能使用通知栏提问，点击这里去开启。",
                     onErrorClick = { openNotificationSettings(context) }
@@ -427,7 +456,10 @@ private fun SettingSwitchRow(
                     )
                 }
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            CellClawSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
         }
         if (showError && errorText.isNotEmpty()) {
             Text(

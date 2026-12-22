@@ -27,20 +27,27 @@ class VoiceManager @Inject constructor(
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var initialized = false
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
-    private val _recognizedText = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val recognizedText: SharedFlow<String> = _recognizedText.asSharedFlow()
+    data class Recognition(val text: String, val purpose: String)
+
+    private val _recognitions = MutableSharedFlow<Recognition>(extraBufferCapacity = 8)
+    val recognitions: SharedFlow<Recognition> = _recognitions.asSharedFlow()
+
+    @Volatile
+    private var currentPurpose: String = "chat"
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
     fun initialize() {
+        if (initialized) return
+        initialized = true
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             Log.w(TAG, "Speech recognition not available on this device")
-            return
         }
 
         tts = TextToSpeech(context) { status ->
@@ -66,8 +73,9 @@ class VoiceManager @Inject constructor(
         }
     }
 
-    fun startListening() {
+    fun startListening(purpose: String = "chat") {
         if (_isListening.value) return
+        currentPurpose = purpose
 
         try {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
@@ -91,7 +99,7 @@ class VoiceManager @Inject constructor(
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()
                     if (!text.isNullOrBlank()) {
-                        _recognizedText.tryEmit(text)
+                        _recognitions.tryEmit(Recognition(text, currentPurpose))
                         Log.d(TAG, "Recognized: $text")
                     }
                 }
@@ -139,6 +147,8 @@ class VoiceManager @Inject constructor(
         speechRecognizer = null
         tts?.shutdown()
         tts = null
+        ttsReady = false
+        initialized = false
         _isListening.value = false
         _isSpeaking.value = false
     }
