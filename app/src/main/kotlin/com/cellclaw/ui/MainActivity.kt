@@ -100,7 +100,32 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToSettings = { navController.navigate("settings") },
                                 onNavigateToSkills = { navController.navigate("skills") },
                                 onNavigateToApprovals = { navController.navigate("approvals") },
+                                onNavigateToModels = { navController.navigate("model_settings") },
+                                onNavigateToHistory = { navController.navigate("history") },
                                 initialMessage = pendingMessage
+                            )
+                        }
+                        composable("history") {
+                            HistoryScreen(
+                                onBack = { navController.popBackStack() },
+                                onNewConversation = {
+                                    navController.previousBackStackEntry
+                                        ?.savedStateHandle
+                                        ?.set(
+                                            com.cellclaw.ui.viewmodel.ChatViewModel.KEY_PENDING_CONVERSATION,
+                                            com.cellclaw.ui.viewmodel.ChatViewModel.NEW_CONVERSATION
+                                        )
+                                    navController.popBackStack()
+                                },
+                                onOpenConversation = { id ->
+                                    navController.previousBackStackEntry
+                                        ?.savedStateHandle
+                                        ?.set(
+                                            com.cellclaw.ui.viewmodel.ChatViewModel.KEY_PENDING_CONVERSATION,
+                                            id
+                                        )
+                                    navController.popBackStack()
+                                }
                             )
                         }
                         composable("settings") {
@@ -152,7 +177,18 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("skills") {
-                            SkillsScreen(onBack = { navController.popBackStack() })
+                            SkillsScreen(
+                                onBack = { navController.popBackStack() },
+                                onRunSkill = { skill ->
+                                    navController.previousBackStackEntry
+                                        ?.savedStateHandle
+                                        ?.set(
+                                            com.cellclaw.ui.viewmodel.ChatViewModel.KEY_PENDING_PROMPT,
+                                            com.cellclaw.skills.skillExamplePrompt(skill)
+                                        )
+                                    navController.popBackStack()
+                                }
+                            )
                         }
                         composable("approvals") {
                             ApprovalScreen(onBack = { navController.popBackStack() })

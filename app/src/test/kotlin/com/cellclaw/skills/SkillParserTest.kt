@@ -36,7 +36,7 @@ class SkillParserTest {
         assertNotNull(skill)
         assertEquals("Daily Briefing", skill!!.name)
         assertEquals("Get a morning summary of your day.", skill.description)
-        assertEquals("daily briefing", skill.trigger)
+        assertEquals("daily briefing", skill.primaryTrigger)
         assertEquals(3, skill.steps.size)
         assertEquals("Check the current time", skill.steps[0])
         assertEquals(2, skill.tools.size)

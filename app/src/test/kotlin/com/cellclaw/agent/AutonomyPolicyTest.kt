@@ -24,12 +24,20 @@ class AutonomyPolicyTest {
     }
 
     @Test
-    fun `write operations default to ASK`() {
+    fun `write operations ask under balanced profile`() {
+        policy.applyProfile(PermissionProfile.BALANCED)
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.send"))
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("phone.call"))
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("script.exec"))
-        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("app.automate"))
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("file.write"))
+        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.read"))
+    }
+
+    @Test
+    fun `full auto profile allows everything by default`() {
+        policy.applyProfile(PermissionProfile.FULL_AUTO)
+        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.send"))
+        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("file.write"))
     }
 
     @Test

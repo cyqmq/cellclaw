@@ -9,6 +9,8 @@ import com.cellclaw.config.Identity
 import com.cellclaw.memory.ConversationStore
 import com.cellclaw.provider.*
 import com.cellclaw.provider.ProviderManager
+import com.cellclaw.skills.Skill
+import com.cellclaw.skills.SkillRegistry
 import com.cellclaw.tools.ToolRegistry
 import com.cellclaw.tools.ToolResult
 import kotlinx.coroutines.*
@@ -28,6 +30,7 @@ class AgentLoop @Inject constructor(
     private val identity: Identity,
     private val autonomyPolicy: AutonomyPolicy,
     private val appConfig: AppConfig,
+    private val skillRegistry: SkillRegistry,
     private val heartbeatManagerProvider: Provider<HeartbeatManager>
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -42,9 +45,12 @@ class AgentLoop @Inject constructor(
     private val conversationHistory = mutableListOf<Message>()
     private var currentJob: Job? = null
     private var isHeartbeatRun = false
+    private var currentSkill: Skill? = null
 
     fun submitMessage(text: String) {
         currentJob?.cancel()
+        val activeSkill = skillRegistry.findByTrigger(text)
+        currentSkill = activeSkill
         currentJob = scope.launch {
             try {
                 isHeartbeatRun = false
@@ -52,7 +58,7 @@ class AgentLoop @Inject constructor(
                 conversationHistory.add(Message.user(text))
                 conversationStore.addMessage("user", text)
                 _events.emit(AgentEvent.UserMessage(text))
-                runAgentLoop()
+                runAgentLoop(activeSkill)
             } catch (e: CancellationException) {
                 _state.value = AgentState.IDLE
             } catch (e: Exception) {
@@ -61,6 +67,30 @@ class AgentLoop @Inject constructor(
                 _state.value = AgentState.ERROR
                 _events.emit(AgentEvent.Error(e.message ?: "Unknown error"))
             }
+        }
+    }
+
+    /** 开启一个全新的空会话（保留历史会话在列表中） */
+    fun newConversation() {
+        currentJob?.cancel()
+        currentSkill = null
+        _state.value = AgentState.IDLE
+        currentJob = scope.launch {
+            val id = conversationStore.createConversation()
+            conversationHistory.clear()
+            _events.emit(AgentEvent.ConversationChanged(id))
+        }
+    }
+
+    /** 切换到指定历史会话，并重新载入上下文 */
+    fun switchConversation(id: String) {
+        currentJob?.cancel()
+        currentSkill = null
+        _state.value = AgentState.IDLE
+        currentJob = scope.launch {
+            conversationStore.switchTo(id)
+            loadStoredHistory()
+            _events.emit(AgentEvent.ConversationChanged(id))
         }
     }
 
@@ -74,6 +104,7 @@ class AgentLoop @Inject constructor(
             return
         }
 
+        currentSkill = null
         currentJob = scope.launch {
             try {
                 isHeartbeatRun = true
@@ -81,7 +112,7 @@ class AgentLoop @Inject constructor(
                 // Add to in-memory history but do NOT persist to ConversationStore
                 conversationHistory.add(Message.user(prompt))
                 _events.emit(AgentEvent.HeartbeatStart)
-                runAgentLoop()
+                runAgentLoop(null)
             } catch (e: CancellationException) {
                 _state.value = AgentState.IDLE
                 heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.SKIPPED_BUSY)
@@ -97,6 +128,7 @@ class AgentLoop @Inject constructor(
 
     fun stop() {
         currentJob?.cancel()
+        currentSkill = null
         _state.value = AgentState.IDLE
     }
 
@@ -107,11 +139,11 @@ class AgentLoop @Inject constructor(
     fun resume() {
         if (_state.value == AgentState.PAUSED) {
             _state.value = AgentState.THINKING
-            currentJob = scope.launch { runAgentLoop() }
+            currentJob = scope.launch { runAgentLoop(currentSkill) }
         }
     }
 
-    private suspend fun runAgentLoop() {
+    private suspend fun runAgentLoop(activeSkill: Skill?) {
         var iterations = 0
         val maxIterations = appConfig.maxIterations
         var hadToolCallsThisRun = false
@@ -119,8 +151,14 @@ class AgentLoop @Inject constructor(
         while ((maxIterations == 0 || iterations < maxIterations) && _state.value == AgentState.THINKING) {
             iterations++
 
+            val systemPrompt = buildString {
+                append(identity.buildSystemPrompt(toolRegistry))
+                append(skillRegistry.buildSkillsPrompt())
+                if (activeSkill != null) append(skillRegistry.buildActiveSkillPrompt(activeSkill))
+            }
+
             val request = CompletionRequest(
-                systemPrompt = identity.buildSystemPrompt(toolRegistry),
+                systemPrompt = systemPrompt,
                 messages = conversationHistory.toList(),
                 tools = toolRegistry.toApiSchema(),
                 maxTokens = 4096
@@ -198,7 +236,7 @@ class AgentLoop @Inject constructor(
                 }
 
                 // Check approval
-                val approved = checkApproval(call.name, call.input)
+                val approved = checkApproval(call.name, call.input, activeSkill)
                 if (!approved) {
                     toolResults.add(ContentBlock.ToolResult(
                         call.id, "Tool execution denied by user", isError = true
@@ -231,8 +269,8 @@ class AgentLoop @Inject constructor(
             _state.value = AgentState.THINKING
         }
 
-        if (iterations >= maxIterations) {
-            _events.emit(AgentEvent.Error("Max iterations ($maxIterations) reached"))
+        if (maxIterations > 0 && iterations >= maxIterations) {
+            _events.emit(AgentEvent.Error("已达到最大迭代次数（$maxIterations），已停止本次任务"))
             if (isHeartbeatRun) {
                 heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.ERROR)
             }
@@ -258,34 +296,48 @@ class AgentLoop @Inject constructor(
         }
     }
 
-    private suspend fun checkApproval(toolName: String, params: JsonObject): Boolean {
-        val policy = autonomyPolicy.getPolicy(toolName)
-        return when (policy) {
+    private suspend fun checkApproval(toolName: String, params: JsonObject, activeSkill: Skill?): Boolean {
+        val configured = autonomyPolicy.getPolicy(toolName)
+        val meta = ToolCatalog.meta(toolName)
+        // 技能安全护栏：运行技能期间，即使全局为「全自动」，高危工具也必须先征求同意
+        val forcedBySkill = activeSkill != null &&
+            configured == ToolApprovalPolicy.AUTO &&
+            meta.risk == ToolRisk.HIGH
+        val effective = if (forcedBySkill) ToolApprovalPolicy.ASK else configured
+
+        return when (effective) {
             ToolApprovalPolicy.AUTO -> true
             ToolApprovalPolicy.DENY -> false
             ToolApprovalPolicy.ASK -> {
                 _state.value = AgentState.WAITING_APPROVAL
+                val description = if (forcedBySkill) {
+                    "技能「${activeSkill!!.name}」需要执行高危操作「${meta.title}」。即使全局为「全自动」，也会先征求你的同意。"
+                } else {
+                    "允许执行「${meta.title}」？${meta.description}"
+                }
                 val request = ApprovalRequest(
                     toolName = toolName,
                     parameters = params,
-                    description = "Allow $toolName?"
+                    description = description
                 )
                 val result = approvalQueue.request(request)
                 _state.value = AgentState.EXECUTING_TOOLS
-                result == ApprovalResult.APPROVED
+                result == ApprovalResult.APPROVED || result == ApprovalResult.ALWAYS_ALLOW
             }
         }
     }
 
-    fun loadHistory() {
-        scope.launch {
-            conversationHistory.clear()
-            val stored = conversationStore.getRecentMessages(50)
-            for (msg in stored) {
-                val role = if (msg.role == "user") Role.USER else Role.ASSISTANT
-                conversationHistory.add(Message(role, listOf(ContentBlock.Text(msg.content))))
-            }
+    private suspend fun loadStoredHistory() {
+        conversationHistory.clear()
+        val stored = conversationStore.getRecentMessages(200)
+        for (msg in stored) {
+            val role = if (msg.role == "user") Role.USER else Role.ASSISTANT
+            conversationHistory.add(Message(role, listOf(ContentBlock.Text(msg.content))))
         }
+    }
+
+    fun loadHistory() {
+        scope.launch { loadStoredHistory() }
     }
 
     companion object {
@@ -307,4 +359,5 @@ sealed class AgentEvent {
     data class Error(val message: String) : AgentEvent()
     data object HeartbeatStart : AgentEvent()
     data class HeartbeatComplete(val detection: HeartbeatDetector.DetectionResult) : AgentEvent()
+    data class ConversationChanged(val conversationId: String) : AgentEvent()
 }

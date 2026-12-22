@@ -44,14 +44,14 @@ object ToolCatalog {
         // ---- 设备与应用控制 ----
         ToolMeta("app.automate", "自动操作应用", "模拟点击、输入和滑动来操作其他应用界面", ToolCategory.DEVICE, ToolRisk.HIGH),
         ToolMeta("app.launch", "启动应用", "按名称或包名打开已安装的应用", ToolCategory.DEVICE, ToolRisk.MEDIUM),
-        ToolMeta("screen.capture", "屏幕截图", "截取当前屏幕画面", ToolCategory.DEVICE, ToolRisk.MEDIUM),
+        ToolMeta("screen.capture", "屏幕截图", "截取当前屏幕画面，可能包含聊天、密码等隐私内容", ToolCategory.DEVICE, ToolRisk.HIGH),
         ToolMeta("screen.read", "读取屏幕内容", "读取当前界面的控件结构与文字", ToolCategory.DEVICE, ToolRisk.MEDIUM),
         ToolMeta("camera.snap", "拍照", "调用摄像头拍摄照片", ToolCategory.DEVICE, ToolRisk.MEDIUM),
         ToolMeta("camera.record", "录像", "调用摄像头录制视频", ToolCategory.DEVICE, ToolRisk.MEDIUM),
         ToolMeta("clipboard.write", "写入剪贴板", "覆盖剪贴板当前内容", ToolCategory.DEVICE, ToolRisk.LOW),
 
         // ---- 读取与查询 ----
-        ToolMeta("sms.read", "读取短信", "查看收件箱中的短信内容", ToolCategory.READ, ToolRisk.LOW),
+        ToolMeta("sms.read", "读取短信", "查看收件箱中的短信内容", ToolCategory.READ, ToolRisk.MEDIUM),
         ToolMeta("contacts.search", "搜索联系人", "按姓名或号码查找联系人", ToolCategory.READ, ToolRisk.LOW),
         ToolMeta("calendar.query", "查询日程", "按日期范围读取日历事件", ToolCategory.READ, ToolRisk.LOW),
         ToolMeta("location.get", "获取位置", "读取当前 GPS 位置并解析地址", ToolCategory.READ, ToolRisk.MEDIUM),

@@ -10,7 +10,7 @@ class SkillModelTest {
         val skill = Skill(
             name = "Morning Briefing",
             description = "Get your morning summary",
-            trigger = "good morning",
+            triggers = listOf("good morning"),
             steps = listOf("Check weather", "Read unread SMS", "Check calendar"),
             tools = listOf("settings.get", "sms.read", "calendar.query")
         )
@@ -25,7 +25,7 @@ class SkillModelTest {
         val skill = Skill(
             name = "Test",
             description = "Test skill",
-            trigger = "test",
+            triggers = listOf("test"),
             steps = listOf("Do something")
         )
         assertTrue(skill.tools.isEmpty())
