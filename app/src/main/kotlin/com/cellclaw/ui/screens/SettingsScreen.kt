@@ -1,8 +1,22 @@
 package com.cellclaw.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.model.ProviderPresets
+import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.viewmodel.ModelViewModel
 import com.cellclaw.ui.viewmodel.SettingsViewModel
@@ -49,10 +64,33 @@ fun SettingsScreen(
     val voiceEnabled by viewModel.voiceEnabled.collectAsState()
     val autoSpeakResponses by viewModel.autoSpeakResponses.collectAsState()
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
+    val notificationReplyEnabled by viewModel.notificationReplyEnabled.collectAsState()
     val maxIterations by viewModel.maxIterations.collectAsState()
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var hasNotificationPermission by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        if (granted) {
+            viewModel.setNotificationReplyEnabled(true)
+            refreshServiceNotification(context)
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = isNotificationPermissionGranted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -200,6 +238,37 @@ fun SettingsScreen(
                     errorText = "需要悬浮窗权限，点击开关去授权。"
                 )
                 SettingSwitchRow(
+                    label = "通知栏提问",
+                    checked = notificationReplyEnabled,
+                    onCheckedChange = { enabled ->
+                        if (!enabled) {
+                            viewModel.setNotificationReplyEnabled(false)
+                            refreshServiceNotification(context)
+                        } else if (isNotificationPermissionGranted(context)) {
+                            hasNotificationPermission = true
+                            viewModel.setNotificationReplyEnabled(true)
+                            refreshServiceNotification(context)
+                        } else {
+                            val activity = context.findActivity()
+                            val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (
+                                activity == null ||
+                                    activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ||
+                                    !askedNotificationPermission
+                                )
+                            if (canAsk) {
+                                askedNotificationPermission = true
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                openNotificationSettings(context)
+                            }
+                        }
+                    },
+                    subtitle = "在常驻通知里直接输入问题并收到回复，无需打开应用；若看不到输入框，请在系统通知设置里把 CellClaw 的通知样式改为原生样式",
+                    showError = notificationReplyEnabled && !hasNotificationPermission,
+                    errorText = "需要通知权限才能使用通知栏提问，点击这里去开启。",
+                    onErrorClick = { openNotificationSettings(context) }
+                )
+                SettingSwitchRow(
                     label = "语音输入",
                     checked = voiceEnabled,
                     onCheckedChange = { viewModel.setVoiceEnabled(it) }
@@ -337,7 +406,8 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null,
     showError: Boolean = false,
-    errorText: String = ""
+    errorText: String = "",
+    onErrorClick: (() -> Unit)? = null
 ) {
     Column {
         Row(
@@ -364,8 +434,49 @@ private fun SettingSwitchRow(
                 errorText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 6.dp)
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .then(
+                        if (onErrorClick != null) Modifier.clickable(onClick = onErrorClick)
+                        else Modifier
+                    )
             )
         }
     }
+}
+
+private fun isNotificationPermissionGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    } else {
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+    }
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+private fun refreshServiceNotification(context: Context) {
+    if (!CellClawService.isRunning) return
+    context.startService(
+        Intent(context, CellClawService::class.java).apply {
+            action = CellClawService.ACTION_REFRESH
+        }
+    )
 }

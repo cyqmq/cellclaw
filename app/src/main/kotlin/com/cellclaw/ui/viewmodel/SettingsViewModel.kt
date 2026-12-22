@@ -61,6 +61,9 @@ class SettingsViewModel @Inject constructor(
     private val _overlayEnabled = MutableStateFlow(appConfig.overlayEnabled)
     val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
 
+    private val _notificationReplyEnabled = MutableStateFlow(appConfig.notificationReplyEnabled)
+    val notificationReplyEnabled: StateFlow<Boolean> = _notificationReplyEnabled.asStateFlow()
+
     private val _maxIterations = MutableStateFlow(appConfig.maxIterations)
     val maxIterations: StateFlow<Int> = _maxIterations.asStateFlow()
 
@@ -128,6 +131,11 @@ class SettingsViewModel @Inject constructor(
     fun setOverlayEnabled(enabled: Boolean) {
         appConfig.overlayEnabled = enabled
         _overlayEnabled.value = enabled
+    }
+
+    fun setNotificationReplyEnabled(enabled: Boolean) {
+        appConfig.notificationReplyEnabled = enabled
+        _notificationReplyEnabled.value = enabled
     }
 
     fun setMaxIterations(value: Int) {

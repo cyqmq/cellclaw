@@ -46,7 +46,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_service),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "CellClaw background service status"
+            description = "CellClaw 运行状态，可直接在通知栏提问"
             setShowBadge(false)
         }
 
@@ -55,7 +55,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_approvals),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Tool execution approval requests"
+            description = "工具执行前的审批请求"
         }
 
         val alertChannel = NotificationChannel(
@@ -63,7 +63,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_alerts),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "General alerts and notifications"
+            description = "任务结果与一般提醒"
         }
 
         val wakeWordChannel = NotificationChannel(
@@ -71,7 +71,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_wake_word),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Wake word detection status"
+            description = "唤醒词检测运行状态"
             setShowBadge(false)
         }
 

@@ -1,6 +1,7 @@
 package com.cellclaw.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
@@ -11,16 +12,20 @@ import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import com.cellclaw.CellClawApp
 import com.cellclaw.R
+import com.cellclaw.agent.AgentEvent
 import com.cellclaw.agent.AgentLoop
 import com.cellclaw.agent.AgentState
 import com.cellclaw.agent.HeartbeatManager
 import com.cellclaw.agent.HeartbeatState
 import com.cellclaw.approval.ApprovalQueue
+import com.cellclaw.config.AppConfig
+import com.cellclaw.memory.ConversationStore
 import com.cellclaw.service.receivers.NotificationActionReceiver
 import com.cellclaw.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -29,23 +34,40 @@ class CellClawService : Service() {
     @Inject lateinit var agentLoop: AgentLoop
     @Inject lateinit var approvalQueue: ApprovalQueue
     @Inject lateinit var heartbeatManager: HeartbeatManager
+    @Inject lateinit var appConfig: AppConfig
+    @Inject lateinit var conversationStore: ConversationStore
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var serviceScope: CoroutineScope? = null
+    private var observersStarted = false
+    private var isForeground = false
+    private var historyLoaded = false
+
+    private data class NotificationMessage(
+        val text: String,
+        val fromUser: Boolean,
+        val timestamp: Long
+    )
+
+    private val chatMessages = ArrayDeque<NotificationMessage>()
+    private var pendingAssistant: StringBuilder? = null
+    private var latestSnapshot: StateSnapshot? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         acquireWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                startForeground(NOTIFICATION_ID, buildNotification("CellClaw 正在运行", AgentState.IDLE, false, HeartbeatState.STOPPED, null))
+                startForeground(NOTIFICATION_ID, buildCurrentNotification("CellClaw 正在运行"))
+                isForeground = true
                 agentLoop.loadHistory()
-                observeState()
+                startObserving()
                 heartbeatManager.start(wakeLock)
             }
             ACTION_STOP -> {
@@ -53,6 +75,8 @@ class CellClawService : Service() {
                 agentLoop.stop()
                 serviceScope?.cancel()
                 serviceScope = null
+                observersStarted = false
+                isForeground = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -62,21 +86,64 @@ class CellClawService : Service() {
             ACTION_RESUME -> {
                 agentLoop.resume()
             }
+            ACTION_REFRESH -> {
+                val notification = buildCurrentNotification(currentStatusText())
+                if (!isForeground) {
+                    startForeground(NOTIFICATION_ID, notification)
+                    isForeground = true
+                    startObserving()
+                } else {
+                    notifyManager().notify(NOTIFICATION_ID, notification)
+                }
+            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        isRunning = false
         heartbeatManager.stop()
         serviceScope?.cancel()
         serviceScope = null
+        observersStarted = false
+        isForeground = false
         releaseWakeLock()
         super.onDestroy()
     }
 
-    private fun observeState() {
+    private fun startObserving() {
+        if (observersStarted) return
+        observersStarted = true
         serviceScope?.cancel()
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+        // 载入最近会话，让通知栏提问在服务重启后仍能看到上下文
+        serviceScope?.launch {
+            if (!historyLoaded) {
+                historyLoaded = true
+                runCatching {
+                    conversationStore.getRecentMessages(6)
+                        .filter { it.role == "user" || it.role == "assistant" }
+                        .forEach { row ->
+                            chatMessages.addLast(
+                                NotificationMessage(
+                                    text = row.content.trim(),
+                                    fromUser = row.role == "user",
+                                    timestamp = row.timestamp
+                                )
+                            )
+                        }
+                    trimMessages()
+                    publishChatNotification()
+                }
+            }
+        }
+
+        // 观察智能体输出，实时更新通知里的对话内容
+        serviceScope?.launch {
+            agentLoop.events.drop(1).collect { event -> onAgentEvent(event) }
+        }
+
         serviceScope?.launch {
             combine(
                 agentLoop.state,
@@ -86,30 +153,62 @@ class CellClawService : Service() {
             ) { agentState, requests, heartbeatState, taskContext ->
                 StateSnapshot(agentState, requests, heartbeatState, taskContext)
             }.collect { snapshot ->
-                val hasPending = snapshot.requests.isNotEmpty()
-                val text = when (snapshot.agentState) {
-                    AgentState.IDLE -> {
-                        when (snapshot.heartbeatState) {
-                            HeartbeatState.ACTIVE -> {
-                                val ctx = snapshot.taskContext
-                                if (ctx != null) "监控中: $ctx" else "空闲"
-                            }
-                            HeartbeatState.POLLING -> "检查中..."
-                            HeartbeatState.STOPPED -> "空闲"
-                        }
-                    }
-                    AgentState.THINKING -> "思考中..."
-                    AgentState.EXECUTING_TOOLS -> "正在执行工具..."
-                    AgentState.WAITING_APPROVAL -> "等待审批 (${snapshot.requests.size} 个待处理)"
-                    AgentState.PAUSED -> "已暂停"
-                    AgentState.ERROR -> "发生错误"
-                }
-                val notification = buildNotification(text, snapshot.agentState, hasPending, snapshot.heartbeatState, snapshot.taskContext)
-                val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
-                manager.notify(NOTIFICATION_ID, notification)
+                latestSnapshot = snapshot
+                notifyManager().notify(NOTIFICATION_ID, buildCurrentNotification(currentStatusText(snapshot)))
             }
         }
     }
+
+    private fun onAgentEvent(event: AgentEvent) {
+        when (event) {
+            is AgentEvent.UserMessage -> {
+                pendingAssistant = null
+                chatMessages.addLast(
+                    NotificationMessage(event.text.trim(), fromUser = true, timestamp = System.currentTimeMillis())
+                )
+                trimMessages()
+                publishChatNotification()
+            }
+            is AgentEvent.AssistantText -> {
+                val text = event.text
+                if (text.isBlank()) return
+                val buffer = pendingAssistant ?: StringBuilder().also { pendingAssistant = it }
+                buffer.append(text)
+                val last = chatMessages.lastOrNull()
+                if (last != null && !last.fromUser) {
+                    chatMessages.removeLast()
+                }
+                chatMessages.addLast(
+                    NotificationMessage(buffer.toString().trim(), fromUser = false, timestamp = System.currentTimeMillis())
+                )
+                trimMessages()
+                publishChatNotification()
+            }
+            is AgentEvent.Error -> {
+                pendingAssistant = null
+                chatMessages.addLast(
+                    NotificationMessage(event.message, fromUser = false, timestamp = System.currentTimeMillis())
+                )
+                trimMessages()
+                publishChatNotification()
+            }
+            else -> {}
+        }
+    }
+
+    private fun trimMessages() {
+        while (chatMessages.size > MAX_NOTIFICATION_MESSAGES) {
+            chatMessages.removeFirst()
+        }
+    }
+
+    private fun publishChatNotification() {
+        if (!isForeground) return
+        notifyManager().notify(NOTIFICATION_ID, buildCurrentNotification(currentStatusText()))
+    }
+
+    private fun notifyManager(): NotificationManager =
+        getSystemService(NOTIFICATION_SERVICE) as NotificationManager
 
     private data class StateSnapshot(
         val agentState: AgentState,
@@ -118,17 +217,39 @@ class CellClawService : Service() {
         val taskContext: String?
     )
 
-    private fun buildNotification(text: String, state: AgentState, hasPendingApprovals: Boolean, heartbeatState: HeartbeatState, taskContext: String?): Notification {
+    private fun currentStatusText(snapshot: StateSnapshot? = latestSnapshot): String {
+        if (snapshot == null) return "空闲"
+        return when (snapshot.agentState) {
+            AgentState.IDLE -> {
+                when (snapshot.heartbeatState) {
+                    HeartbeatState.ACTIVE -> {
+                        val ctx = snapshot.taskContext
+                        if (ctx != null) "监控中: $ctx" else "空闲"
+                    }
+                    HeartbeatState.POLLING -> "检查中..."
+                    HeartbeatState.STOPPED -> "空闲"
+                }
+            }
+            AgentState.THINKING -> "思考中..."
+            AgentState.EXECUTING_TOOLS -> "正在执行工具..."
+            AgentState.WAITING_APPROVAL -> "等待审批 (${snapshot.requests.size} 个待处理)"
+            AgentState.PAUSED -> "已暂停"
+            AgentState.ERROR -> "发生错误"
+        }
+    }
+
+    private fun buildCurrentNotification(statusText: String): Notification {
+        val snapshot = latestSnapshot
+        val state = snapshot?.agentState ?: AgentState.IDLE
+        val hasPendingApprovals = snapshot?.let { it.requests.isNotEmpty() } ?: false
+        return buildNotification(statusText, state, hasPendingApprovals)
+    }
+
+    private fun buildNotification(text: String, state: AgentState, hasPendingApprovals: Boolean): Notification {
         val openIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val stopIntent = PendingIntent.getService(
-            this, 1,
-            Intent(this, CellClawService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_IMMUTABLE
         )
 
         // Pause/Resume toggle
@@ -147,21 +268,6 @@ class CellClawService : Service() {
             )
         }
 
-        // Reply action via RemoteInput (rendered as the native inline reply field)
-        val replyIntent = PendingIntent.getBroadcast(
-            this, 3,
-            Intent(this, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_REPLY
-            },
-            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY)
-            .setLabel("问 CellClaw...")
-            .build()
-        val replyAction = NotificationCompat.Action.Builder(R.drawable.ic_notification, "回复", replyIntent)
-            .addRemoteInput(remoteInput)
-            .build()
-
         // Explain Screen action
         val explainIntent = PendingIntent.getBroadcast(
             this, 4,
@@ -171,6 +277,7 @@ class CellClawService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
 
+        val replyEnabled = appConfig.notificationReplyEnabled
         val builder = NotificationCompat.Builder(this, CellClawApp.CHANNEL_SERVICE)
             .setContentTitle("CellClaw")
             .setContentText(text)
@@ -178,20 +285,52 @@ class CellClawService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
 
-        // MessagingStyle：原生「回复」输入体验，展开通知即可见「问 CellClaw...」输入框
-        val person = Person.Builder().setName("CellClaw").build()
-        builder.setStyle(
-            NotificationCompat.MessagingStyle(person)
+        if (replyEnabled) {
+            // 通知栏提问：RemoteInput 直接回复，展开通知即可见「问 CellClaw…」输入框
+            val replyIntent = PendingIntent.getBroadcast(
+                this, 3,
+                Intent(this, NotificationActionReceiver::class.java).apply {
+                    action = NotificationActionReceiver.ACTION_REPLY
+                },
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY)
+                .setLabel("问 CellClaw…")
+                .setAllowFreeFormInput(true)
+                .build()
+            val replyAction = NotificationCompat.Action.Builder(R.drawable.ic_notification, "提问", replyIntent)
+                .addRemoteInput(remoteInput)
+                .build()
+
+            val assistantPerson = Person.Builder().setName("CellClaw").build()
+            val userPerson = Person.Builder().setName("我").build()
+            val style = NotificationCompat.MessagingStyle(assistantPerson)
                 .setConversationTitle("CellClaw")
-                .addMessage(text, System.currentTimeMillis(), person)
-        )
 
-        // Android 最多显示 3 个 action —— 回复输入放第一条，保证不被截断
-        builder.addAction(replyAction)
+            val messages = if (chatMessages.isEmpty()) {
+                listOf(NotificationMessage(text, fromUser = false, timestamp = System.currentTimeMillis()))
+            } else {
+                chatMessages.toList()
+            }
+            for (msg in messages) {
+                style.addMessage(
+                    msg.text,
+                    msg.timestamp,
+                    if (msg.fromUser) userPerson else assistantPerson
+                )
+            }
+            builder.setStyle(style)
 
-        // Android shows max 3 action buttons — prioritize by state
+            // 回复输入放第一条，保证不会被其他操作挤出通知
+            builder.addAction(replyAction)
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        }
+
+        // Android 最多显示 3 个 action，按状态优先排列
         if (hasPendingApprovals) {
             val approveIntent = PendingIntent.getBroadcast(
                 this, 5,
@@ -239,6 +378,12 @@ class CellClawService : Service() {
         const val ACTION_STOP = "com.cellclaw.STOP"
         const val ACTION_PAUSE = "com.cellclaw.PAUSE"
         const val ACTION_RESUME = "com.cellclaw.RESUME"
+        const val ACTION_REFRESH = "com.cellclaw.REFRESH"
         const val NOTIFICATION_ID = 1
+        private const val MAX_NOTIFICATION_MESSAGES = 6
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
     }
 }

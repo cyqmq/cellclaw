@@ -53,6 +53,11 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("overlay_enabled", false)
         set(value) = prefs.edit().putBoolean("overlay_enabled", value).apply()
 
+    /** 通知栏提问：在常驻通知里直接输入问题与 CellClaw 对话 */
+    var notificationReplyEnabled: Boolean
+        get() = prefs.getBoolean("notification_reply_enabled", true)
+        set(value) = prefs.edit().putBoolean("notification_reply_enabled", value).apply()
+
     /** Max agent loop iterations. 0 = unlimited. */
     var maxIterations: Int
         get() = prefs.getInt("max_iterations", 0)

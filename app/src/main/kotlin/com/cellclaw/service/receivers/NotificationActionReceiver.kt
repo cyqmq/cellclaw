@@ -96,14 +96,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     val analysis = analyzeResult.data?.let { data ->
                         (data as? kotlinx.serialization.json.JsonObject)?.get("analysis")
                             ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                    } ?: "Analysis complete"
+                    } ?: "分析完成"
                     postResultNotification(context, analysis)
                 } else {
-                    postResultNotification(context, "Analysis failed: ${analyzeResult.error}")
+                    postResultNotification(context, "分析失败：${analyzeResult.error}")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Screenshot explain failed: ${e.message}")
-                postResultNotification(context, "Error: ${e.message}")
+                postResultNotification(context, "出错了：${e.message}")
             } finally {
                 pendingResult.finish()
             }
@@ -112,7 +112,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
     private fun postResultNotification(context: Context, text: String) {
         val notification = NotificationCompat.Builder(context, CellClawApp.CHANNEL_ALERTS)
-            .setContentTitle("Screen Analysis")
+            .setContentTitle("屏幕分析")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(R.drawable.ic_notification)
