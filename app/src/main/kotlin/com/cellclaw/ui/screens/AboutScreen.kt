@@ -2,6 +2,7 @@ package com.cellclaw.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,12 +17,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.cellclaw.BuildConfig
+import com.cellclaw.R
 
 /**
  * 关于页：应用信息、版本、简介、仓库链接、许可。
@@ -62,19 +67,23 @@ fun AboutScreen(onBack: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(88.dp)
-                    .background(Color(0xFF3949AB), RoundedCornerShape(22.dp)),
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF0F1326), Color(0xFF1E1B4B), Color(0xFF3B2E7E))
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    "CC",
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "CellClaw 国产版",
+                "CellClaw",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -86,20 +95,21 @@ fun AboutScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
 
             Text(
-                "面向国人的 Android 自主 AI 助手。运行在手机本地，通过通知栏、悬浮球直接提问，无需电脑。" +
-                    "支持 DeepSeek、Kimi、智谱 GLM、通义千问、豆包、MiniMax、阶跃星辰、百度文心等国产大模型，全界面汉化。",
+                "运行在手机本地的 Android AI 助手。通过通知栏、悬浮球直接提问，无需打开应用。" +
+                    "支持 Anthropic、OpenAI、Gemini 与 OpenRouter，也可接入任意 OpenAI 兼容接口——" +
+                    "DeepSeek、Kimi、智谱、通义、豆包等常见服务商已内置预设，填入自己的 API Key 即可使用。",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column {
                     LinkRow(
                         icon = { Text("🌐", style = MaterialTheme.typography.titleMedium) },
-                        title = "本分支（国产版）",
+                        title = "本项目仓库",
                         subtitle = "github.com/cyqmq/cellclaw",
                         onClick = { open("https://github.com/cyqmq/cellclaw") }
                     )
@@ -120,21 +130,9 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("技术信息", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    InfoLine("应用 ID", BuildConfig.APPLICATION_ID)
-                    InfoLine("版本号", "${BuildConfig.VERSION_CODE} (v$version)")
-                    InfoLine("构建类型", if (BuildConfig.DEBUG) "Debug" else "Release")
-                }
-            }
-
             Spacer(Modifier.height(24.dp))
             Text(
-                "本应用基于原版 CellClaw（MIT License）修改分发，仅供个人学习与使用。",
+                "基于原版 CellClaw（MIT License）修改分发。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -173,22 +171,5 @@ private fun LinkRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun InfoLine(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(value, style = MaterialTheme.typography.bodySmall)
     }
 }

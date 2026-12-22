@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ProviderPresets
+import com.cellclaw.ui.components.ModelAvatar
 import com.cellclaw.ui.viewmodel.ModelViewModel
 
 /**
@@ -71,9 +72,6 @@ fun ModelSettingsScreen(
                         .fillMaxWidth()
                         .padding(16.dp)
                         .height(52.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF2E7D32)
-                    )
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -99,7 +97,11 @@ fun ModelSettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ModelAvatar(active, size = 44.dp)
+                        ModelAvatar(
+                            providerType = active.providerType,
+                            fallbackText = active.title,
+                            size = 44.dp
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -192,7 +194,11 @@ private fun ModelRow(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModelAvatar(model, size = 44.dp)
+            ModelAvatar(
+                providerType = model.providerType,
+                fallbackText = model.title,
+                size = 44.dp
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -234,34 +240,6 @@ private fun ModelRow(
             )
         }
     }
-}
-
-@Composable
-private fun ModelAvatar(model: ModelConfig, size: androidx.compose.ui.unit.Dp) {
-    val color = avatarColor(model.providerType)
-    Box(
-        modifier = Modifier
-            .size(size)
-            .background(color, RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            (model.title.firstOrNull() ?: '?').uppercase(),
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-private fun avatarColor(type: String): Color {
-    val palette = listOf(
-        Color(0xFF3949AB), Color(0xFF00897B), Color(0xFF8E24AA),
-        Color(0xFFE53935), Color(0xFFF4511E), Color(0xFF6D4C41),
-        Color(0xFF039BE5), Color(0xFF7CB342), Color(0xFF5E35B1),
-        Color(0xFFFB8C00), Color(0xFF00ACC1), Color(0xFFD81B60)
-    )
-    return palette[(type.hashCode() and 0x7FFFFFFF) % palette.size]
 }
 
 @Composable

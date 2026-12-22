@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 三道渐细的爪痕，由左下向右上扬起 -->
+    <path
+        android:fillColor="#F4F6FF"
+        android:pathData="M29.4,73.7 C32.7,58.1 42.5,43.3 58.9,33.5 C47.4,43.3 39.2,56.5 36.8,73.7 Z" />
+    <path
+        android:fillColor="#A5B4FC"
+        android:pathData="M43.3,75.3 C46.6,63.0 54.8,50.7 68.8,41.7 C58.9,51.5 52.4,63.0 50.7,75.3 Z" />
+    <path
+        android:fillColor="#F4F6FF"
+        android:pathData="M57.3,75.3 C60.6,66.3 67.1,57.3 78.6,49.9 C70.4,58.9 65.5,67.1 63.8,75.3 Z" />
+</vector>

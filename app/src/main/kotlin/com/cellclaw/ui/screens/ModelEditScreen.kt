@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ProviderPresets
+import com.cellclaw.ui.components.ModelAvatar
 import com.cellclaw.ui.viewmodel.ModelViewModel
 
 /**
@@ -71,19 +72,11 @@ fun ModelEditScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .background(Color(0xFF3949AB), RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            (model.title.firstOrNull() ?: '?').uppercase(),
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    ModelAvatar(
+                        providerType = model.providerType,
+                        fallbackText = model.title,
+                        size = 52.dp
+                    )
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(model.title, style = MaterialTheme.typography.titleLarge)

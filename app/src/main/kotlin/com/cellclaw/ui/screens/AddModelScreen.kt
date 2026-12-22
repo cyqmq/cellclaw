@@ -394,8 +394,7 @@ fun AddModelScreen(
                 enabled = !testing,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF2E7D32))
+                    .height(52.dp)
             ) {
                 Text(
                     when {

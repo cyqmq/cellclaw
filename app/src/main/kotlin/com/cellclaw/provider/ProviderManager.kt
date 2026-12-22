@@ -21,7 +21,7 @@ class ProviderManager @Inject constructor(
     private val modelRepository: com.cellclaw.model.ModelRepository
 ) {
     /**
-     * 国产大模型厂商（均走 OpenAI 兼容 /chat/completions 协议）。
+     * OpenAI 兼容厂商（均走 /chat/completions 协议）。
      * type -> 该厂商的 base URL。
      */
     private val domesticBaseUrls = mapOf(
@@ -40,7 +40,7 @@ class ProviderManager @Inject constructor(
         put("openai", openAIProvider)
         put("gemini", geminiProvider)
         put("openrouter", openRouterProvider)
-        // 国产厂商共用 OpenAI 兼容 Provider
+        // OpenAI 兼容厂商共用同一 Provider
         domesticBaseUrls.keys.forEach { put(it, openAIProvider) }
     }
 
@@ -101,7 +101,7 @@ class ProviderManager @Inject constructor(
         ProviderInfo("openrouter", "OpenRouter", "google/gemini-2.5-flash",
             secureKeyStore.hasApiKey("openrouter"),
             models = listOf("google/gemini-2.5-flash", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4.6", "openai/gpt-5.2")),
-        // ---- 国产厂商 ----
+        // ---- OpenAI 兼容厂商 ----
         ProviderInfo("deepseek", "DeepSeek 深度求索", "deepseek-chat",
             secureKeyStore.hasApiKey("deepseek"),
             models = listOf("deepseek-chat", "deepseek-reasoner")),
