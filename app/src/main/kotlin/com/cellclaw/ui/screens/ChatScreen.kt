@@ -58,6 +58,7 @@ import com.cellclaw.agent.ToolCatalog
 import com.cellclaw.agent.ToolRisk
 import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.approval.ApprovalResult
+import com.cellclaw.model.ProviderPresets
 import com.cellclaw.screen.ScreenContextReader
 import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
@@ -70,10 +71,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * 聊天主页 —— 极简骨架 + 全场景入口。
- * - 顶栏：标题与全场景状态副标题（模型 · 悬浮窗 · 通知栏）；历史 / 技能（魔法棒）/ 设置
- * - 空态：只留一句轻量提示，不放技能卡片墙或能力胶囊
- * - 输入区：模型胶囊 + 高对比输入框 + 工具栏（语音 / 识屏 / 悬浮窗 / 通知栏 / +）
- * - “+” 收纳文件、图片、技能、工具与全场景开关
+ * - 顶栏：仅标题与操作入口；新对话 / 历史 / 技能（魔法棒）/ 设置
+ * - 空态：一句随全场景状态变化的轻提示，不放技能卡片墙或能力胶囊
+ * - 输入区：当前模型胶囊（唯一模型入口，点击快速切换）+ 模型状态 + 高对比输入框
+ * - 工具栏只保留输入相关动作：语音 / 识屏 / + / 发送
+ * - “+” 收纳文件、图片、技能、工具与全场景开关（悬浮窗 / 通知栏入口）
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +92,8 @@ fun ChatScreen(
     val agentState by viewModel.agentState.collectAsState()
     val pendingApprovals by viewModel.pendingApprovals.collectAsState()
     val modelStatus by viewModel.modelStatus.collectAsState()
+    val models by viewModel.models.collectAsState()
+    val activeModelId by viewModel.activeModelId.collectAsState()
     val pendingSkillConfirm by viewModel.pendingSkillConfirm.collectAsState()
     val pendingPrompt by viewModel.pendingPrompt.collectAsState()
     val pendingPromptConfirmed by viewModel.pendingPromptConfirmed.collectAsState()
@@ -118,10 +122,12 @@ fun ChatScreen(
     var readingScreen by remember { mutableStateOf(false) }
     var screenDialogMessage by remember { mutableStateOf<String?>(null) }
     var showPlusSheet by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
     var toolsExpanded by remember { mutableStateOf(false) }
 
     var accessibilityConnected by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var overlayRunning by remember { mutableStateOf(OverlayService.isRunning) }
 
     fun refreshServiceNotification() {
         if (!CellClawService.isRunning) return
@@ -156,6 +162,7 @@ fun ChatScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshStatus()
                 overlayGranted = Settings.canDrawOverlays(context)
+                overlayRunning = OverlayService.isRunning
                 if (overlayPermissionPending && overlayGranted) {
                     overlayPermissionPending = false
                     viewModel.setOverlayEnabled(true)
@@ -213,6 +220,7 @@ fun ChatScreen(
                     .any { it.id?.contains(context.packageName) == true }
             }.getOrDefault(false)
             overlayGranted = Settings.canDrawOverlays(context)
+            overlayRunning = OverlayService.isRunning
             delay(2_000)
         }
     }
@@ -341,44 +349,18 @@ fun ChatScreen(
     }
 
     val isAgentRunning = agentState != "idle"
-    val overlayActive = overlayEnabled && overlayGranted
-    val statusLine = buildString {
-        append(modelStatus?.let { "${it.providerName} · ${it.stateLabel}" } ?: "未设置模型")
-        if (overlayActive) append(" · 悬浮窗已开")
-        if (notificationPinned) append(" · 通知栏已常驻")
-    }
+    val overlayActive = overlayEnabled && overlayGranted && overlayRunning
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column(
-                        modifier = Modifier.clickable(onClick = onNavigateToModels)
-                    ) {
-                        Text(
-                            "CellClaw",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(modelDotColor(modelStatus))
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                statusLine,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Text(
+                        "CellClaw",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 },
                 actions = {
                     IconButton(
@@ -511,8 +493,7 @@ fun ChatScreen(
                         EmptyChatState(
                             modelStatus = modelStatus,
                             overlayActive = overlayActive,
-                            onOpenModels = onNavigateToModels,
-                            onEnableOverlay = { startOverlayFromUi() }
+                            onOpenModels = onNavigateToModels
                         )
                     }
                 } else {
@@ -632,25 +613,32 @@ fun ChatScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    // 模型胶囊（紧凑）
+                    // 当前模型唯一的展示与入口：点击弹出快速切换面板（不直接跳管理页）
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val ready = modelStatus?.isReady == true
+                        val needsConfig = modelStatus?.needsConfig == true
+                        val stateColor = when {
+                            modelStatus == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            modelStatus!!.needsConfig -> MaterialTheme.colorScheme.error
+                            !modelStatus!!.tested -> Color(0xFFF59E0B)
+                            else -> Color(0xFF22C55E)
+                        }
                         Surface(
-                            onClick = onNavigateToModels,
+                            onClick = { showModelPicker = true },
                             shape = RoundedCornerShape(50),
-                            color = if (ready) MaterialTheme.colorScheme.surfaceContainerHigh
-                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            color = if (needsConfig) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
-                                if (ready) MaterialTheme.colorScheme.outlineVariant
-                                else MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                            )
+                                if (needsConfig) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 5.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(start = 5.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (modelStatus != null) {
@@ -662,31 +650,41 @@ fun ChatScreen(
                                     Spacer(Modifier.width(5.dp))
                                 }
                                 Text(
-                                    modelStatus?.let { "${it.providerName} · ${it.modelId}" } ?: "选择模型",
+                                    modelStatus?.let {
+                                        "${it.providerShortName} · ${it.modelId.substringAfterLast('/')}"
+                                    } ?: "选择模型",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (ready) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onErrorContainer,
+                                    color = if (needsConfig) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 190.dp)
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (modelStatus != null && !ready) {
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        modelStatus!!.stateLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
+                                Spacer(Modifier.width(2.dp))
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = "切换模型",
+                                    tint = if (needsConfig) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                        Spacer(Modifier.weight(1f))
-                        if (isListening) {
+                        if (modelStatus != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(stateColor)
+                            )
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                "正在听…",
+                                modelStatus!!.stateLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = stateColor,
+                                maxLines = 1
                             )
                         }
                     }
@@ -738,7 +736,11 @@ fun ChatScreen(
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                                 placeholder = {
                                     Text(
-                                        if (isAgentRunning) "输入指令..." else "发消息，或在任意应用点悬浮球唤起我…",
+                                        when {
+                                            isAgentRunning -> "输入指令…"
+                                            overlayActive -> "发消息，或在任意应用点悬浮球唤起我…"
+                                            else -> "发消息，问 CellClaw 任何问题…"
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -792,26 +794,7 @@ fun ChatScreen(
                                     contentDescription = "识屏：读取当前屏幕文字作为资料",
                                     onClick = { readScreenForContext() }
                                 )
-                                ToolbarIcon(
-                                    icon = Icons.Default.PictureInPictureAlt,
-                                    label = "悬浮窗",
-                                    active = overlayActive,
-                                    contentDescription = if (overlayActive) "展开悬浮窗" else "开启悬浮球",
-                                    onClick = {
-                                        if (overlayActive) {
-                                            OverlayService.showPanel(context)
-                                        } else {
-                                            startOverlayFromUi()
-                                        }
-                                    }
-                                )
-                                ToolbarIcon(
-                                    icon = Icons.Default.NotificationsActive,
-                                    label = "通知栏",
-                                    active = notificationPinned,
-                                    contentDescription = if (notificationPinned) "关闭通知栏常驻提问" else "固定到通知栏提问",
-                                    onClick = { toggleNotificationPinned() }
-                                )
+                                // 悬浮窗 / 通知栏属于系统级入口，统一收进 “+ → 全场景”，输入框只保留输入相关动作
                                 Spacer(Modifier.weight(1f))
                                 IconButton(
                                     onClick = { showPlusSheet = true },
@@ -819,7 +802,7 @@ fun ChatScreen(
                                 ) {
                                     Icon(
                                         Icons.Default.Add,
-                                        contentDescription = "更多：文件、图片、技能、工具",
+                                        contentDescription = "更多：文件、图片、技能、工具、全场景",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1187,12 +1170,135 @@ fun ChatScreen(
                 }
                 SheetActionRow(
                     icon = Icons.Default.NotificationsActive,
-                    title = if (notificationPinned) "关闭通知栏常驻" else "固定到通知栏",
-                    subtitle = if (notificationPinned) "通知栏不再显示提问输入框"
-                    else "通知栏随时唤起，看完即走",
+                    title = if (notificationPinned) "关闭通知栏快捷入口" else "开启通知栏快捷入口",
+                    subtitle = if (notificationPinned) "通知栏不再显示提问入口"
+                    else "在常驻通知里直接输入问题并查看回复（需通知权限）",
                     onClick = {
                         showPlusSheet = false
                         toggleNotificationPinned()
+                    }
+                )
+            }
+        }
+    }
+
+    // 模型快速切换面板
+    if (showModelPicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showModelPicker = false },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "切换模型",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "选择当前对话使用的模型",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+
+                if (models.isNotEmpty()) {
+                    for (model in models) {
+                        val selected = model.id == activeModelId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.selectModel(model.id)
+                                    showModelPicker = false
+                                }
+                                .padding(vertical = 9.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ModelAvatar(
+                                providerType = model.providerType,
+                                fallbackText = model.modelId,
+                                size = 30.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    model.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                Text(
+                                    "${ProviderPresets.byType(model.providerType)?.shortName ?: model.providerType} · ${model.modelId}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selected) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = "当前模型",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    modelStatus?.let { status ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 9.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ModelAvatar(
+                                providerType = status.providerType,
+                                fallbackText = status.modelId,
+                                size = 30.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(status.modelId, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${status.providerName} · 当前模型",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = "当前模型",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        "还没有保存的模型配置，去「管理模型」添加后可快速切换。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                }
+
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                SheetActionRow(
+                    icon = Icons.Default.Tune,
+                    title = "管理模型",
+                    subtitle = "添加、编辑、测试连接或删除模型",
+                    onClick = {
+                        showModelPicker = false
+                        onNavigateToModels()
                     }
                 )
             }
@@ -1204,8 +1310,8 @@ fun ChatScreen(
 
 private fun modelDotColor(status: ChatViewModel.ModelStatus?): Color = when {
     status == null -> Color(0xFF94A3B8)
-    status.mismatch != null || !status.hasKey || !status.baseUrlPresent -> Color(0xFFEF4444)
-    !status.tested && !status.legacy -> Color(0xFFF59E0B)
+    status.needsConfig -> Color(0xFFEF4444)
+    !status.tested -> Color(0xFFF59E0B)
     else -> Color(0xFF22C55E)
 }
 
@@ -1351,8 +1457,7 @@ private fun RiskTag(risk: ToolRisk) {
 private fun EmptyChatState(
     modelStatus: ChatViewModel.ModelStatus?,
     overlayActive: Boolean,
-    onOpenModels: () -> Unit,
-    onEnableOverlay: () -> Unit
+    onOpenModels: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1379,13 +1484,14 @@ private fun EmptyChatState(
             )
         }
         Text(
-            "直接输入，或在任意应用点悬浮球唤起我。",
+            if (overlayActive) "直接输入，或在任意应用点悬浮球唤起我。"
+            else "直接输入，问 CellClaw 任何问题。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
 
-        if (modelStatus != null && !modelStatus.isReady) {
+        if (modelStatus != null && modelStatus.needsConfig) {
             Surface(
                 onClick = onOpenModels,
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
@@ -1409,18 +1515,6 @@ private fun EmptyChatState(
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
-            }
-        }
-
-        if (!overlayActive) {
-            TextButton(onClick = onEnableOverlay) {
-                Icon(
-                    Icons.Default.PictureInPictureAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("开启悬浮球，其他应用里也能直接问")
             }
         }
     }

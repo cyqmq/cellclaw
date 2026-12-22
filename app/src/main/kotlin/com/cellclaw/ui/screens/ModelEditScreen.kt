@@ -157,7 +157,7 @@ fun ModelEditScreen(
                     InfoRow("支持思考", if (model.supportsThinking) "是" else "否")
                     InfoRow("支持视觉", if (model.supportsVision) "是" else "否")
                     if (model.customHeaders.isNotBlank()) InfoRow("自定义请求头", model.customHeaders)
-                    InfoRow("测试状态", if (model.tested) "已通过" else "未测试")
+                    InfoRow("连接状态", if (model.tested) "已连接" else "待验证")
                 }
             }
 

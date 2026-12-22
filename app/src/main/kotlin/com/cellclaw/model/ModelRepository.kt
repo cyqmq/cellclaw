@@ -177,6 +177,33 @@ class ModelRepository @Inject constructor(
         }
     }
 
+    /**
+     * 真实对话成功后自动把当前模型标记为已验证（已连接）。
+     * 仅在尚未标记时写盘，避免每次请求都触发刷新。
+     */
+    fun markActiveVerified() {
+        loadCache()
+        val active = cache?.find { it.id == activeId }
+        if (active != null) {
+            if (!active.tested) {
+                val updated = cache.orEmpty().map {
+                    if (it.id == active.id) it.copy(tested = true) else it
+                }
+                cache = updated
+                persist(updated, activeId)
+            }
+            return
+        }
+        // 旧版单供应商配置（尚未迁移为模型条目）
+        val type = appConfig.providerType
+        val modelId = ModelCompatibility.resolvedModelId(type, appConfig.model)
+        val signature = "$type|$modelId"
+        if (appConfig.legacyVerifiedModel != signature) {
+            appConfig.legacyVerifiedModel = signature
+            markChanged()
+        }
+    }
+
     fun storeApiKey(model: ModelConfig, key: String) {
         secureKeyStore.storeApiKey(model.id, key)
         markChanged()

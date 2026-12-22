@@ -150,7 +150,7 @@ fun SettingsScreen(
                     )
                     Text(
                         if (activeModel.tested) "已连接"
-                        else "未测试",
+                        else "待验证",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (activeModel.tested) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.error

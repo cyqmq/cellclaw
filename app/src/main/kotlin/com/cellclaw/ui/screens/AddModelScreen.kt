@@ -488,7 +488,7 @@ fun AddModelScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                 ) {
-                    Text("仅保存（未测试）", style = MaterialTheme.typography.titleMedium)
+                    Text("仅保存（待验证）", style = MaterialTheme.typography.titleMedium)
                 }
             }
             Button(

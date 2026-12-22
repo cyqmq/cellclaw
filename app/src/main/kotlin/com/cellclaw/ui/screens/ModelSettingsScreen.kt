@@ -234,7 +234,7 @@ private fun ModelCard(
     val subtitleParts = buildList {
         if (model.displayName.isNotBlank() && model.modelId.isNotBlank()) add(model.modelId)
         add(providerName)
-        if (mismatch == null) add(if (model.tested) "已测试" else "未测试")
+        if (mismatch == null) add(if (model.tested) "已连接" else "待验证")
     }
 
     Card(

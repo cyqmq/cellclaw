@@ -128,6 +128,7 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleSize = dp(52)
         startForeground(OVERLAY_NOTIFICATION_ID, buildOverlayNotification())
@@ -173,6 +174,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         tempHideJob?.cancel()
         resultDismissJob?.cancel()
         serviceScope?.cancel()
@@ -1245,6 +1247,10 @@ class OverlayService : Service() {
         private const val TAG = "OverlayService"
         private const val PANEL_COLOR = 0xFF151827.toInt()
         const val OVERLAY_NOTIFICATION_ID = 2
+
+        /** 悬浮窗服务是否真正在运行（供聊天页状态判断，避免只看配置开关） */
+        @Volatile
+        var isRunning: Boolean = false
         const val ACTION_SHOW_PANEL = "com.cellclaw.overlay.SHOW_PANEL"
         const val ACTION_COLLAPSE = "com.cellclaw.overlay.COLLAPSE"
         const val ACTION_REFRESH_APPEARANCE = "com.cellclaw.overlay.REFRESH_APPEARANCE"

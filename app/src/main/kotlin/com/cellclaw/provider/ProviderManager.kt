@@ -60,6 +60,11 @@ class ProviderManager @Inject constructor(
         return provider
     }
 
+    /** 对话请求成功后标记当前模型已验证 */
+    fun markActiveVerified() {
+        modelRepository.markActiveVerified()
+    }
+
     /** 按接口格式选择 Provider 实现 */
     private fun providerFor(model: com.cellclaw.model.ModelConfig): Provider = when (model.apiFormat) {
         "anthropic" -> anthropicProvider

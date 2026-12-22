@@ -98,6 +98,11 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("overlay_demo_seen", false)
         set(value) = prefs.edit().putBoolean("overlay_demo_seen", value).apply()
 
+    /** 旧版单供应商模式下已成功对话的模型签名（provider/model），用于状态闭环 */
+    var legacyVerifiedModel: String
+        get() = prefs.getString("legacy_verified_model", "") ?: ""
+        set(value) = prefs.edit().putString("legacy_verified_model", value).apply()
+
     /** 通知栏提问：在常驻通知里直接输入问题与 CellClaw 对话 */
     var notificationReplyEnabled: Boolean
         get() = prefs.getBoolean("notification_reply_enabled", true)

@@ -51,6 +51,7 @@ class ChatViewModel @Inject constructor(
     data class ModelStatus(
         val modelId: String,
         val providerName: String,
+        val providerShortName: String,
         val providerType: String,
         val hasKey: Boolean,
         val baseUrlPresent: Boolean,
@@ -58,14 +59,17 @@ class ChatViewModel @Inject constructor(
         val legacy: Boolean,
         val mismatch: String? = null
     ) {
+        /** 配置完整且未失配（是否测试通过不影响可否发起对话） */
         val isReady: Boolean get() = hasKey && baseUrlPresent && mismatch == null
+        /** 需要用户修复的配置问题；仅「待验证」不属于错误 */
+        val needsConfig: Boolean get() = mismatch != null || !hasKey || !baseUrlPresent
         val stateLabel: String
             get() = when {
                 mismatch != null -> "配置不匹配"
                 !hasKey -> "未配置密钥"
-                !baseUrlPresent -> "缺少 API 地址"
-                !tested -> "未测试"
-                else -> "已配置"
+                !baseUrlPresent -> "缺少地址"
+                !tested -> "待验证"
+                else -> "已连接"
             }
     }
 
@@ -85,6 +89,12 @@ class ChatViewModel @Inject constructor(
 
     private val _modelStatus = MutableStateFlow<ModelStatus?>(null)
     val modelStatus: StateFlow<ModelStatus?> = _modelStatus.asStateFlow()
+
+    private val _models = MutableStateFlow(modelRepository.models())
+    val models: StateFlow<List<com.cellclaw.model.ModelConfig>> = _models.asStateFlow()
+
+    private val _activeModelId = MutableStateFlow(modelRepository.activeModelId())
+    val activeModelId: StateFlow<String?> = _activeModelId.asStateFlow()
 
     private val _enabledSkills = MutableStateFlow<List<Skill>>(emptyList())
     val enabledSkills: StateFlow<List<Skill>> = _enabledSkills.asStateFlow()
@@ -125,6 +135,13 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch {
             skillRegistry.skills.collect { list -> _enabledSkills.value = list.filter { it.enabled } }
         }
+        // 模型变更（切换 / 测试 / 对话成功后自动验证）实时同步到聊天页状态
+        viewModelScope.launch {
+            modelRepository.revision.collect {
+                refreshModelStatus()
+                refreshModels()
+            }
+        }
         refreshStatus()
         viewModelScope.launch { loadConversation(conversationStore.currentId()) }
         agentLoop.loadHistory()
@@ -144,6 +161,7 @@ class ChatViewModel @Inject constructor(
     /** 回到聊天页时刷新模型、技能、语音开关和权限模式 */
     fun refreshStatus() {
         refreshModelStatus()
+        refreshModels()
         _permissionProfile.value = runCatching {
             PermissionProfile.valueOf(appConfig.permissionProfile)
         }.getOrDefault(PermissionProfile.FULL_AUTO)
@@ -152,6 +170,18 @@ class ChatViewModel @Inject constructor(
         if (voiceOn) voiceManager.initialize()
         _notificationPinned.value = appConfig.notificationReplyEnabled
         _overlayEnabled.value = appConfig.overlayEnabled
+    }
+
+    private fun refreshModels() {
+        _models.value = modelRepository.models()
+        _activeModelId.value = modelRepository.activeModelId()
+    }
+
+    /** 在聊天页底部模型胶囊中快速切换当前模型 */
+    fun selectModel(id: String) {
+        modelRepository.setActive(id)
+        refreshModelStatus()
+        refreshModels()
     }
 
     fun setNotificationPinned(enabled: Boolean) {
@@ -171,6 +201,7 @@ class ChatViewModel @Inject constructor(
             ModelStatus(
                 modelId = active.modelId,
                 providerName = preset?.displayName ?: active.providerType,
+                providerShortName = preset?.shortName ?: active.providerType,
                 providerType = active.providerType,
                 hasKey = modelRepository.hasKey(active),
                 baseUrlPresent = active.baseUrl.isNotBlank(),
@@ -183,13 +214,15 @@ class ChatViewModel @Inject constructor(
             val preset = ProviderPresets.byType(type)
             val hasKey = secureKeyStore.hasApiKey(type)
             val resolvedModel = ModelCompatibility.resolvedModelId(type, appConfig.model)
+            val verifiedSignature = "$type|$resolvedModel"
             ModelStatus(
                 modelId = resolvedModel,
                 providerName = preset?.displayName ?: type,
+                providerShortName = preset?.shortName ?: type,
                 providerType = type,
                 hasKey = hasKey,
                 baseUrlPresent = true,
-                tested = false,
+                tested = appConfig.legacyVerifiedModel == verifiedSignature,
                 legacy = true,
                 mismatch = ModelCompatibility.mismatchReason(type, resolvedModel)
             )

@@ -170,6 +170,8 @@ class AgentLoop @Inject constructor(
             )
 
             val response = providerManager.activeProvider().complete(request)
+            // 真实请求成功即证明当前模型可用：自动把状态从「待验证」闭环为「已连接」
+            providerManager.markActiveVerified()
 
             // Process response content
             val textParts = mutableListOf<String>()
