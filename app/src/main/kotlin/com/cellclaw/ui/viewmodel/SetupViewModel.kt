@@ -43,6 +43,9 @@ class SetupViewModel @Inject constructor(
     fun selectProfile(profile: PermissionProfile) {
         _selectedProfile.value = profile
         appConfig.permissionProfile = profile.name
+        appConfig.savedPolicies = ""
+        appConfig.policySnapshot = ""
+        appConfig.policySnapshotProfile = ""
         autonomyPolicy.applyProfile(profile)
     }
 

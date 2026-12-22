@@ -22,7 +22,7 @@ class CellClawNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         // Filter out our own notifications to avoid recursion
-        if (sbn.packageName == "com.cellclaw") return
+        if (sbn.packageName == packageName) return
 
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return

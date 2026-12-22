@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.cellclaw.BuildConfig
 import com.cellclaw.CellClawApp
 import com.cellclaw.R
@@ -47,9 +48,8 @@ class UpdateChecker @Inject constructor(
         val apkUrl: String?
     )
 
-    /** 拉取最新 Release；开关关闭或无更新返回 null */
+    /** 拉取最新 Release；无更新或失败返回 null。是否启用自动检查由调用方决定 */
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
-        if (!appConfig.autoCheckUpdates) return@withContext null
         runCatching {
             val req = Request.Builder()
                 .url("https://api.github.com/repos/cyqmq/cellclaw/releases/latest")
@@ -78,11 +78,21 @@ class UpdateChecker @Inject constructor(
         return compareVersions(cur, new) < 0
     }
 
-    /** 发送更新通知；同版本不重复提醒 */
-    fun notifyUpdate(info: UpdateInfo) {
-        if (appConfig.lastUpdateNotifiedTag == info.tag) return
+    /** 应用是否既有通知权限、又开启了通知渠道 */
+    fun canNotify(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return false
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /** 发送更新通知；同版本不重复提醒。返回是否真正弹出了通知 */
+    fun notifyUpdate(info: UpdateInfo): Boolean {
+        if (appConfig.lastUpdateNotifiedTag == info.tag) return true
+        if (!canNotify()) return false
         val openUrl = info.apkUrl ?: info.releaseUrl
-        if (openUrl.isBlank()) return
+        if (openUrl.isBlank()) return false
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(openUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -101,6 +111,7 @@ class UpdateChecker @Inject constructor(
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.notify(UPDATE_NOTIFICATION_ID, notification)
         appConfig.lastUpdateNotifiedTag = info.tag
+        return true
     }
 
     /** 从 tag 解析版本号，如 v0.2.0 -> 0.2.0；v0.2.0-cn -> 0.2.0 */

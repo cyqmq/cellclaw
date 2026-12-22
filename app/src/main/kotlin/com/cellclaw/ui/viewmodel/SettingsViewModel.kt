@@ -41,8 +41,16 @@ class SettingsViewModel @Inject constructor(
     private val _autoStartOnBoot = MutableStateFlow(appConfig.autoStartOnBoot)
     val autoStartOnBoot: StateFlow<Boolean> = _autoStartOnBoot.asStateFlow()
 
-    private val _policies = MutableStateFlow(autonomyPolicy.allPolicies())
+    private val _policies = MutableStateFlow<Map<String, ToolApprovalPolicy>>(emptyMap())
     val policies: StateFlow<Map<String, ToolApprovalPolicy>> = _policies.asStateFlow()
+
+    private val _customizedCount = MutableStateFlow(0)
+    val customizedCount: StateFlow<Int> = _customizedCount.asStateFlow()
+
+    data class PolicySnapshot(val count: Int, val profile: PermissionProfile)
+
+    private val _snapshot = MutableStateFlow<PolicySnapshot?>(null)
+    val snapshot: StateFlow<PolicySnapshot?> = _snapshot.asStateFlow()
 
     private val _voiceEnabled = MutableStateFlow(appConfig.voiceEnabled)
     val voiceEnabled: StateFlow<Boolean> = _voiceEnabled.asStateFlow()
@@ -137,11 +145,63 @@ class SettingsViewModel @Inject constructor(
         _autoCheckUpdates.value = enabled
     }
 
-    fun setPermissionProfile(profile: PermissionProfile) {
+    init {
+        val profile = _permissionProfile.value
+        autonomyPolicy.applyProfile(profile)
+        val saved = autonomyPolicy.decode(appConfig.savedPolicies)
+        if (saved.isNotEmpty()) autonomyPolicy.restore(saved)
+        refreshPolicies()
+        refreshSnapshot()
+    }
+
+    private fun persistPolicies() {
+        appConfig.savedPolicies = autonomyPolicy.encode(autonomyPolicy.allPolicies())
+    }
+
+    private fun refreshPolicies() {
+        _policies.value = autonomyPolicy.allPolicies()
+        _customizedCount.value = autonomyPolicy.customizedCount(_permissionProfile.value)
+    }
+
+    private fun refreshSnapshot() {
+        val snap = autonomyPolicy.decode(appConfig.policySnapshot)
+        val profile = runCatching {
+            PermissionProfile.valueOf(appConfig.policySnapshotProfile)
+        }.getOrNull()
+        _snapshot.value = if (snap.isEmpty() || profile == null) {
+            null
+        } else {
+            val baseline = AutonomyPolicy.baseline(profile)
+            val changed = snap.count { (tool, policy) -> baseline[tool] != policy }
+            if (changed == 0) null else PolicySnapshot(changed, profile)
+        }
+    }
+
+    fun setPermissionProfile(profile: PermissionProfile, backupCurrent: Boolean = false) {
+        if (profile == _permissionProfile.value) return
+        val customized = autonomyPolicy.customizedCount(_permissionProfile.value)
+        if (backupCurrent && customized > 0) {
+            appConfig.policySnapshot = autonomyPolicy.encode(autonomyPolicy.allPolicies())
+            appConfig.policySnapshotProfile = _permissionProfile.value.name
+        }
         appConfig.permissionProfile = profile.name
         autonomyPolicy.applyProfile(profile)
         _permissionProfile.value = profile
-        _policies.value = autonomyPolicy.allPolicies()
+        persistPolicies()
+        refreshPolicies()
+        refreshSnapshot()
+    }
+
+    fun resetPolicies() {
+        autonomyPolicy.applyProfile(_permissionProfile.value)
+        persistPolicies()
+        refreshPolicies()
+    }
+
+    fun setPolicy(toolName: String, policy: ToolApprovalPolicy) {
+        autonomyPolicy.setPolicy(toolName, policy)
+        persistPolicies()
+        refreshPolicies()
     }
 
     fun togglePolicy(toolName: String) {
@@ -151,7 +211,32 @@ class SettingsViewModel @Inject constructor(
             ToolApprovalPolicy.ASK -> ToolApprovalPolicy.DENY
             ToolApprovalPolicy.DENY -> ToolApprovalPolicy.AUTO
         }
-        autonomyPolicy.setPolicy(toolName, next)
-        _policies.value = autonomyPolicy.allPolicies()
+        setPolicy(toolName, next)
+    }
+
+    fun bulkSetPolicy(toolNames: Collection<String>, policy: ToolApprovalPolicy) {
+        autonomyPolicy.bulkSetPolicy(toolNames, policy)
+        persistPolicies()
+        refreshPolicies()
+    }
+
+    fun restoreSnapshot() {
+        val snap = autonomyPolicy.decode(appConfig.policySnapshot)
+        if (snap.isEmpty()) return
+        val profile = runCatching {
+            PermissionProfile.valueOf(appConfig.policySnapshotProfile)
+        }.getOrDefault(_permissionProfile.value)
+        appConfig.permissionProfile = profile.name
+        _permissionProfile.value = profile
+        autonomyPolicy.restore(snap)
+        persistPolicies()
+        refreshPolicies()
+        discardSnapshot()
+    }
+
+    fun discardSnapshot() {
+        appConfig.policySnapshot = ""
+        appConfig.policySnapshotProfile = ""
+        refreshSnapshot()
     }
 }

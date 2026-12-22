@@ -21,11 +21,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.cellclaw"
+        applicationId = "com.cyqmq.cellclaw"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.3"
+        versionCode = 6
+        versionName = "0.3.0"
         testInstrumentationRunner = "com.cellclaw.test.HiltTestRunner"
 
         buildConfigField("String", "GEMINI_API_KEY",
@@ -83,7 +83,7 @@ tasks.register("enableAccessibility") {
         exec {
             commandLine(adb, "shell", "settings", "put", "secure",
                 "enabled_accessibility_services",
-                "com.cellclaw/com.cellclaw.service.CellClawAccessibility")
+                "com.cyqmq.cellclaw/com.cellclaw.service.CellClawAccessibility")
         }
         exec {
             commandLine(adb, "shell", "settings", "put", "secure",

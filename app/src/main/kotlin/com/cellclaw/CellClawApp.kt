@@ -4,9 +4,14 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.cellclaw.update.UpdateCheckWorker
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import androidx.hilt.work.HiltWorkerFactory
+import java.util.concurrent.TimeUnit
 
 @HiltAndroidApp
 class CellClawApp : Application(), Configuration.Provider {
@@ -22,6 +27,15 @@ class CellClawApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        scheduleUpdateChecks()
+    }
+
+    private fun scheduleUpdateChecks() {
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "cellclaw_update_check",
+            ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<UpdateCheckWorker>(12, TimeUnit.HOURS).build()
+        )
     }
 
     private fun createNotificationChannels() {

@@ -84,4 +84,27 @@ class AppConfig @Inject constructor(
     var lastUpdateNotifiedTag: String
         get() = prefs.getString("last_update_notified_tag", "") ?: ""
         set(value) = prefs.edit().putString("last_update_notified_tag", value).apply()
+
+    /** 工具审批策略持久化（全量映射） */
+    var savedPolicies: String
+        get() = prefs.getString("saved_policies", "") ?: ""
+        set(value) = prefs.edit().putString("saved_policies", value).apply()
+
+    /** 切换权限模式前自动保存的微调备份 */
+    var policySnapshot: String
+        get() = prefs.getString("policy_snapshot", "") ?: ""
+        set(value) = prefs.edit().putString("policy_snapshot", value).apply()
+
+    var policySnapshotProfile: String
+        get() = prefs.getString("policy_snapshot_profile", "") ?: ""
+        set(value) = prefs.edit().putString("policy_snapshot_profile", value).apply()
+
+    /** 未能弹出通知时暂存的新版本，下次打开应用以对话框提示 */
+    var pendingUpdateVersion: String
+        get() = prefs.getString("pending_update_version", "") ?: ""
+        set(value) = prefs.edit().putString("pending_update_version", value).apply()
+
+    var pendingUpdateUrl: String
+        get() = prefs.getString("pending_update_url", "") ?: ""
+        set(value) = prefs.edit().putString("pending_update_url", value).apply()
 }

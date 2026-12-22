@@ -15,6 +15,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,17 +27,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.cellclaw.BuildConfig
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.R
+import com.cellclaw.ui.viewmodel.AboutViewModel
 
 /**
- * 关于页：应用信息、版本、简介、仓库链接、许可。
+ * 关于页：应用信息、版本、检查更新、项目主页与许可。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(
+    onBack: () -> Unit,
+    viewModel: AboutViewModel = hiltViewModel()
+) {
     val context = LocalContext.current
-    val version = BuildConfig.VERSION_NAME
+    val version = viewModel.currentVersion
+    val checkState by viewModel.checkState.collectAsState()
 
     fun open(url: String) {
         try {
@@ -95,49 +102,92 @@ fun AboutScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
 
             Text(
-                "运行在手机本地的 Android AI 助手。通过通知栏、悬浮球直接提问，无需打开应用。" +
-                    "支持 Anthropic、OpenAI、Gemini 与 OpenRouter，也可接入任意 OpenAI 兼容接口——" +
-                    "DeepSeek、Kimi、智谱、通义、豆包等常见服务商已内置预设，填入自己的 API Key 即可使用。",
+                "运行在手机本地的 Android AI 助手。通过通知栏、悬浮球直接提问。" +
+                    "支持 Anthropic、OpenAI、Gemini、OpenRouter 及任意 OpenAI 兼容接口。",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(24.dp))
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column {
                     LinkRow(
-                        icon = { Text("🌐", style = MaterialTheme.typography.titleMedium) },
-                        title = "本项目仓库",
-                        subtitle = "github.com/cyqmq/cellclaw",
-                        onClick = { open("https://github.com/cyqmq/cellclaw") }
+                        icon = {
+                            if (checkState is AboutViewModel.CheckState.Checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text("🔄", style = MaterialTheme.typography.titleMedium)
+                            }
+                        },
+                        title = "检查更新",
+                        subtitle = if (checkState is AboutViewModel.CheckState.Checking)
+                            "正在检查..." else "当前版本 v$version",
+                        onClick = { viewModel.checkForUpdates() }
                     )
                     HorizontalDivider()
                     LinkRow(
-                        icon = { Text("📄", style = MaterialTheme.typography.titleMedium) },
-                        title = "原版 CellClaw",
-                        subtitle = "github.com/frido22/cellclaw",
-                        onClick = { open("https://github.com/frido22/cellclaw") }
+                        icon = { Text("🌐", style = MaterialTheme.typography.titleMedium) },
+                        title = "项目主页",
+                        subtitle = "github.com/cyqmq/cellclaw",
+                        onClick = { open("https://github.com/cyqmq/cellclaw") }
                     )
                     HorizontalDivider()
                     LinkRow(
                         icon = { Icon(Icons.Default.Link, null, tint = MaterialTheme.colorScheme.primary) },
                         title = "开源许可",
                         subtitle = "MIT License",
-                        onClick = { open("https://github.com/frido22/cellclaw#license") }
+                        onClick = { open("https://github.com/cyqmq/cellclaw/blob/master/LICENSE") }
                     )
                 }
             }
 
             Spacer(Modifier.height(24.dp))
-            Text(
-                "基于原版 CellClaw（MIT License）修改分发。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+        }
+    }
+
+    when (val state = checkState) {
+        is AboutViewModel.CheckState.Checking, null -> Unit
+        is AboutViewModel.CheckState.UpToDate -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissResult() },
+                title = { Text("已是最新版本") },
+                text = { Text("当前版本 v$version 已是最新。") },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.dismissResult() }) { Text("好的") }
+                }
             )
-            Spacer(Modifier.height(16.dp))
+        }
+        is AboutViewModel.CheckState.Failed -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissResult() },
+                title = { Text("检查更新失败") },
+                text = { Text(state.message) },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.dismissResult() }) { Text("知道了") }
+                }
+            )
+        }
+        is AboutViewModel.CheckState.UpdateAvailable -> {
+            val url = state.info.apkUrl ?: state.info.releaseUrl
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissResult() },
+                title = { Text("发现新版本 v${state.info.version}") },
+                text = { Text("新版本已发布，前往下载安装。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.dismissResult()
+                        open(url)
+                    }) { Text("前往下载") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissResult() }) { Text("稍后") }
+                }
+            )
         }
     }
 }

@@ -1,14 +1,25 @@
 package com.cellclaw.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -32,6 +43,14 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var providerManager: ProviderManager
     @Inject lateinit var updateChecker: UpdateChecker
 
+    private var pendingUpdate by mutableStateOf<UpdateChecker.UpdateInfo?>(null)
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) checkUpdates()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -47,16 +66,10 @@ class MainActivity : ComponentActivity() {
             if (appConfig.overlayEnabled && Settings.canDrawOverlays(this)) {
                 startForegroundService(Intent(this, OverlayService::class.java))
             }
-            // 自动检查更新
-            if (appConfig.autoCheckUpdates) {
-                lifecycleScope.launch {
-                    updateChecker.check()?.let { info ->
-                        if (updateChecker.isNewer(info.version)) {
-                            updateChecker.notifyUpdate(info)
-                        }
-                    }
-                }
-            }
+            // 申请通知权限（Android 13+），否则更新/审批通知会被系统静默丢弃
+            requestNotificationPermissionIfNeeded()
+            // 自动检查更新（没有通知权限时改用应用内对话框提示）
+            checkUpdates()
         }
 
         val pendingMessage = intent?.getStringExtra("message")
@@ -146,6 +159,66 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+
+                // 无通知权限/通知未弹出时，在应用内提示更新
+                pendingUpdate?.let { info ->
+                    val url = info.apkUrl ?: info.releaseUrl
+                    AlertDialog(
+                        onDismissRequest = { pendingUpdate = null },
+                        title = { Text("发现新版本 v${info.version}") },
+                        text = { Text("CellClaw 新版本已发布，前往下载安装。") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pendingUpdate = null
+                                try {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                } catch (_: Exception) {}
+                            }) { Text("前往下载") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingUpdate = null }) { Text("稍后") }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun checkUpdates() {
+        if (!appConfig.autoCheckUpdates) return
+        // 先展示上次因无法发通知而暂存的更新
+        val pendingVersion = appConfig.pendingUpdateVersion
+        val pendingUrl = appConfig.pendingUpdateUrl
+        if (pendingVersion.isNotBlank() && pendingUrl.isNotBlank() && updateChecker.isNewer(pendingVersion)) {
+            if (updateChecker.canNotify()) {
+                appConfig.pendingUpdateVersion = ""
+                appConfig.pendingUpdateUrl = ""
+            } else {
+                pendingUpdate = UpdateChecker.UpdateInfo(
+                    version = pendingVersion,
+                    tag = "v$pendingVersion",
+                    releaseUrl = pendingUrl,
+                    apkUrl = pendingUrl
+                )
+            }
+        }
+        lifecycleScope.launch {
+            val info = updateChecker.check() ?: return@launch
+            if (!updateChecker.isNewer(info.version)) return@launch
+            val notified = updateChecker.notifyUpdate(info)
+            if (!notified) {
+                val url = info.apkUrl ?: info.releaseUrl
+                appConfig.pendingUpdateVersion = info.version
+                appConfig.pendingUpdateUrl = url
+                pendingUpdate = info
             }
         }
     }

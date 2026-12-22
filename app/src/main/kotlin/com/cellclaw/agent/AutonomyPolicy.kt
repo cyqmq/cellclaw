@@ -23,62 +23,94 @@ class AutonomyPolicy @Inject constructor() {
 
     private val policies = mutableMapOf<String, ToolApprovalPolicy>()
 
-    private val allTools = listOf(
-        "sms.read", "contacts.search", "calendar.query", "location.get",
-        "clipboard.read", "file.read", "file.list", "settings.get",
-        "sensor.read", "phone.log", "notification.send", "notification.listen",
-        "browser.search", "browser.open", "screen.read", "screen.capture",
-        "vision.analyze", "messaging.read",
-        "app.launch", "app.automate", "messaging.open",
-        "sms.send", "phone.call", "contacts.add", "calendar.create",
-        "camera.snap", "camera.record", "clipboard.write", "file.write",
-        "script.exec", "email.send", "messaging.reply", "schedule.manage",
-        "heartbeat.context"
-    )
-
-    private val readOps = setOf(
-        "sms.read", "contacts.search", "calendar.query", "location.get",
-        "clipboard.read", "file.read", "file.list", "settings.get",
-        "sensor.read", "phone.log", "notification.send", "notification.listen",
-        "browser.search", "browser.open", "screen.read", "screen.capture",
-        "vision.analyze", "messaging.read",
-        "heartbeat.context"
-    )
-
-    private val appControl = setOf(
-        "app.launch", "app.automate", "messaging.open"
-    )
-
-    private val basicReads = setOf(
-        "contacts.search", "calendar.query", "clipboard.read",
-        "file.read", "file.list", "settings.get", "sensor.read",
-        "browser.search", "browser.open"
-    )
-
     init {
         applyProfile(PermissionProfile.FULL_AUTO)
     }
 
     fun applyProfile(profile: PermissionProfile) {
         policies.clear()
-        when (profile) {
-            PermissionProfile.FULL_AUTO -> {
-                for (tool in allTools) {
-                    policies[tool] = ToolApprovalPolicy.AUTO
-                }
-            }
-            PermissionProfile.BALANCED -> {
-                for (tool in allTools) {
-                    policies[tool] = when {
+        policies.putAll(baseline(profile))
+    }
+
+    fun restore(restored: Map<String, ToolApprovalPolicy>) {
+        policies.clear()
+        for (tool in allTools) {
+            restored[tool]?.let { policies[tool] = it }
+        }
+        if (policies.isEmpty()) applyProfile(PermissionProfile.FULL_AUTO)
+    }
+
+    fun getPolicy(toolName: String): ToolApprovalPolicy {
+        return policies[toolName] ?: ToolApprovalPolicy.ASK
+    }
+
+    fun setPolicy(toolName: String, policy: ToolApprovalPolicy) {
+        policies[toolName] = policy
+    }
+
+    fun bulkSetPolicy(toolNames: Collection<String>, policy: ToolApprovalPolicy) {
+        for (tool in toolNames) policies[tool] = policy
+    }
+
+    fun allPolicies(): Map<String, ToolApprovalPolicy> = policies.toMap()
+
+    /** 相对当前权限模式默认值被手动改过的工具数量 */
+    fun customizedCount(profile: PermissionProfile): Int {
+        val base = baseline(profile)
+        return allTools.count { tool -> base[tool] != policies[tool] }
+    }
+
+    fun encode(map: Map<String, ToolApprovalPolicy>): String =
+        map.entries.joinToString(";") { "${it.key}=${it.value.name}" }
+
+    fun decode(raw: String?): Map<String, ToolApprovalPolicy> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val out = mutableMapOf<String, ToolApprovalPolicy>()
+        for (part in raw.split(";")) {
+            val idx = part.indexOf('=')
+            if (idx <= 0) continue
+            val tool = part.substring(0, idx)
+            val policy = runCatching {
+                ToolApprovalPolicy.valueOf(part.substring(idx + 1))
+            }.getOrNull() ?: continue
+            out[tool] = policy
+        }
+        return out
+    }
+
+    companion object {
+        val allTools: List<String> = ToolCatalog.all.map { it.name }
+
+        private val readOps = setOf(
+            "sms.read", "contacts.search", "calendar.query", "location.get",
+            "clipboard.read", "file.read", "file.list", "settings.get",
+            "sensor.read", "phone.log", "notification.send", "notification.listen",
+            "browser.search", "browser.open", "screen.read", "screen.capture",
+            "vision.analyze", "messaging.read",
+            "heartbeat.context"
+        )
+
+        private val appControl = setOf(
+            "app.launch", "app.automate", "messaging.open"
+        )
+
+        private val basicReads = setOf(
+            "contacts.search", "calendar.query", "clipboard.read",
+            "file.read", "file.list", "settings.get", "sensor.read",
+            "browser.search", "browser.open"
+        )
+
+        /** 某权限模式下的默认策略 */
+        fun baseline(profile: PermissionProfile): Map<String, ToolApprovalPolicy> {
+            return allTools.associateWith { tool ->
+                when (profile) {
+                    PermissionProfile.FULL_AUTO -> ToolApprovalPolicy.AUTO
+                    PermissionProfile.BALANCED -> when {
                         tool in readOps -> ToolApprovalPolicy.AUTO
                         tool in appControl -> ToolApprovalPolicy.AUTO
                         else -> ToolApprovalPolicy.ASK
                     }
-                }
-            }
-            PermissionProfile.CAUTIOUS -> {
-                for (tool in allTools) {
-                    policies[tool] = when {
+                    PermissionProfile.CAUTIOUS -> when {
                         tool in basicReads -> ToolApprovalPolicy.AUTO
                         else -> ToolApprovalPolicy.ASK
                     }
@@ -86,16 +118,6 @@ class AutonomyPolicy @Inject constructor() {
             }
         }
     }
-
-    fun getPolicy(toolName: String): ToolApprovalPolicy {
-        return policies[toolName] ?: ToolApprovalPolicy.AUTO
-    }
-
-    fun setPolicy(toolName: String, policy: ToolApprovalPolicy) {
-        policies[toolName] = policy
-    }
-
-    fun allPolicies(): Map<String, ToolApprovalPolicy> = policies.toMap()
 }
 
 enum class ToolApprovalPolicy {
