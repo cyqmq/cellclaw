@@ -157,7 +157,7 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    "0 = 不限。限制智能体最多执行的轮数。",
+                    "限制智能体最多执行的轮数，减到「不限」即不限制。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
