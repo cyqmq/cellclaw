@@ -626,7 +626,7 @@ class OverlayService : Service() {
                     val analysis = analyzeResult.data?.let { data ->
                         (data as? JsonObject)?.get("analysis")
                             ?.let { (it as? JsonPrimitive)?.content }
-                    } ?: "Analysis complete"
+                    } ?: "分析完成"
                     postResultNotification(analysis)
                 }
             } catch (_: Exception) {}
@@ -635,7 +635,7 @@ class OverlayService : Service() {
 
     private fun postResultNotification(text: String) {
         val notification = NotificationCompat.Builder(this, CellClawApp.CHANNEL_ALERTS)
-            .setContentTitle("Screen Analysis")
+            .setContentTitle("屏幕分析")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(R.drawable.ic_notification)
@@ -703,7 +703,7 @@ class OverlayService : Service() {
                         showStatus("Responding\u2026")
                         showResponse(event.text)
                     }
-                    is AgentEvent.Error -> showStatus("Error: ${event.message}")
+                    is AgentEvent.Error -> showStatus("错误: ${event.message}")
                     else -> {}
                 }
             }
@@ -713,7 +713,7 @@ class OverlayService : Service() {
     private fun buildOverlayNotification(): Notification {
         return NotificationCompat.Builder(this, CellClawApp.CHANNEL_SERVICE)
             .setContentTitle("CellClaw")
-            .setContentText("Overlay active")
+            .setContentText("悬浮窗已激活")
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
             .setSilent(true)

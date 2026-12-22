@@ -52,10 +52,10 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text("设置") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 }
             )
@@ -70,7 +70,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Provider section
-            Text("AI Provider", style = MaterialTheme.typography.titleMedium)
+            Text("AI 服务商", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     for (provider in providers) {
@@ -89,8 +89,8 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodyLarge
                                 )
                                 Text(
-                                    if (provider.hasKey) "API key configured"
-                                    else "No API key",
+                                    if (provider.hasKey) "已配置 API 密钥"
+                                    else "未配置 API 密钥",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (provider.hasKey)
                                         MaterialTheme.colorScheme.primary
@@ -101,7 +101,7 @@ fun SettingsScreen(
                                 if (isActive) {
                                     Icon(
                                         Icons.Default.Check,
-                                        "Active",
+                                        "当前使用",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
@@ -134,7 +134,7 @@ fun SettingsScreen(
             }
 
             // Model section
-            Text("Model", style = MaterialTheme.typography.titleMedium)
+            Text("模型", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     if (availableModels.isNotEmpty()) {
@@ -147,7 +147,7 @@ fun SettingsScreen(
                                 value = model,
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text("Model") },
+                                label = { Text("模型") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                                 modifier = Modifier.fillMaxWidth().menuAnchor()
                             )
@@ -171,13 +171,13 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = modelInput,
                             onValueChange = { modelInput = it },
-                            label = { Text("Model name") },
+                            label = { Text("模型名称") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
                         if (modelInput != model) {
                             TextButton(onClick = { viewModel.setModel(modelInput) }) {
-                                Text("Save")
+                                Text("保存")
                             }
                         }
                     }
@@ -185,34 +185,34 @@ fun SettingsScreen(
             }
 
             // User section
-            Text("User", style = MaterialTheme.typography.titleMedium)
+            Text("用户", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     var nameInput by remember { mutableStateOf(userName) }
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
-                        label = { Text("Your Name") },
+                        label = { Text("你的名字") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
                     if (nameInput != userName) {
                         TextButton(onClick = { viewModel.setUserName(nameInput) }) {
-                            Text("Save")
+                            Text("保存")
                         }
                     }
                 }
             }
 
             // Agent section
-            Text("Agent", style = MaterialTheme.typography.titleMedium)
+            Text("智能体", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     var iterInput by remember { mutableStateOf(if (maxIterations == 0) "" else maxIterations.toString()) }
                     Column {
-                        Text("Max iterations", style = MaterialTheme.typography.bodyMedium)
+                        Text("最大迭代次数", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Limit how many turns the agent can take. Leave empty for unlimited.",
+                            "限制智能体最多执行的轮数。留空表示不限。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -227,15 +227,15 @@ fun SettingsScreen(
                             onValueChange = { value ->
                                 iterInput = value.filter { it.isDigit() }
                             },
-                            label = { Text("Max iterations") },
-                            placeholder = { Text("Unlimited") },
+                            label = { Text("最大迭代次数") },
+                            placeholder = { Text("不限") },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
                         val parsed = iterInput.toIntOrNull() ?: 0
                         if (parsed != maxIterations) {
                             TextButton(onClick = { viewModel.setMaxIterations(parsed) }) {
-                                Text("Save")
+                                Text("保存")
                             }
                         }
                     }
@@ -243,14 +243,14 @@ fun SettingsScreen(
             }
 
             // Service section
-            Text("Service", style = MaterialTheme.typography.titleMedium)
+            Text("服务", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Start on boot")
+                        Text("开机自启")
                         Switch(
                             checked = autoStartOnBoot,
                             onCheckedChange = { viewModel.setAutoStartOnBoot(it) }
@@ -260,7 +260,7 @@ fun SettingsScreen(
             }
 
             // Overlay section
-            Text("Overlay", style = MaterialTheme.typography.titleMedium)
+            Text("悬浮窗", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -269,9 +269,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Floating overlay")
+                            Text("悬浮球")
                             Text(
-                                "Draggable bubble for quick actions over other apps",
+                                "可拖动的悬浮球，在其他应用上层快速操作",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -302,7 +302,7 @@ fun SettingsScreen(
                     }
                     if (overlayEnabled && !Settings.canDrawOverlays(context)) {
                         Text(
-                            "Overlay permission required. Tap the toggle to grant.",
+                            "需要悬浮窗权限，点击开关去授权。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -311,14 +311,14 @@ fun SettingsScreen(
             }
 
             // Voice section
-            Text("Voice", style = MaterialTheme.typography.titleMedium)
+            Text("语音", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Enable voice input")
+                        Text("启用语音输入")
                         Switch(
                             checked = voiceEnabled,
                             onCheckedChange = { viewModel.setVoiceEnabled(it) }
@@ -329,7 +329,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Auto-speak responses")
+                        Text("自动朗读回复")
                         Switch(
                             checked = autoSpeakResponses,
                             onCheckedChange = { viewModel.setAutoSpeakResponses(it) }
@@ -339,7 +339,7 @@ fun SettingsScreen(
             }
 
             // Wake Word section
-            Text("Wake Word", style = MaterialTheme.typography.titleMedium)
+            Text("唤醒词", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -348,9 +348,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable wake word")
+                            Text("启用唤醒词")
                             Text(
-                                "Say \"CellClaw\" to activate voice commands",
+                                "说出 \"CellClaw\" 来激活语音指令",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -378,7 +378,7 @@ fun SettingsScreen(
                     if (wakeWordEnabled) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Wake word detection uses continuous microphone access and may increase battery usage.",
+                            "唤醒词检测会持续使用麦克风，可能增加耗电。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -387,7 +387,7 @@ fun SettingsScreen(
             }
 
             // Permission profile
-            Text("Permission Profile", style = MaterialTheme.typography.titleMedium)
+            Text("权限配置", style = MaterialTheme.typography.titleMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     for (profile in PermissionProfile.entries) {
@@ -420,9 +420,9 @@ fun SettingsScreen(
             }
 
             // Approval policies
-            Text("Tool Approval Policies", style = MaterialTheme.typography.titleMedium)
+            Text("工具审批策略", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Fine-tune individual tools. Switching profiles above resets these.",
+                "微调单个工具。切换上面的配置会重置这些设置。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -471,14 +471,14 @@ private fun ApiKeyInput(
             OutlinedTextField(
                 value = newKey,
                 onValueChange = { newKey = it },
-                label = { Text("API Key") },
+                label = { Text("API 密钥") },
                 leadingIcon = { Icon(Icons.Default.Key, null) },
                 trailingIcon = {
                     IconButton(onClick = { showKey = !showKey }) {
                         Icon(
                             if (showKey) Icons.Default.VisibilityOff
                             else Icons.Default.Visibility,
-                            "Toggle"
+                            "切换"
                         )
                     }
                 },
@@ -493,7 +493,7 @@ private fun ApiKeyInput(
                     newKey = ""
                     editing = false
                 }) {
-                    Icon(Icons.Default.Check, "Save", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.Check, "保存", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -503,10 +503,10 @@ private fun ApiKeyInput(
             horizontalArrangement = Arrangement.End
         ) {
             TextButton(onClick = { editing = true }) {
-                Text("Change Key")
+                Text("更换密钥")
             }
             IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -520,9 +520,9 @@ private fun PolicyChip(policy: ToolApprovalPolicy, onToggle: () -> Unit) {
         label = {
             Text(
                 when (policy) {
-                    ToolApprovalPolicy.AUTO -> "Auto"
-                    ToolApprovalPolicy.ASK -> "Ask"
-                    ToolApprovalPolicy.DENY -> "Deny"
+                    ToolApprovalPolicy.AUTO -> "自动"
+                    ToolApprovalPolicy.ASK -> "询问"
+                    ToolApprovalPolicy.DENY -> "拒绝"
                 }
             )
         }

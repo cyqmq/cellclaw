@@ -42,7 +42,7 @@ class CellClawService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                startForeground(NOTIFICATION_ID, buildNotification("CellClaw is running", AgentState.IDLE, false, HeartbeatState.STOPPED, null))
+                startForeground(NOTIFICATION_ID, buildNotification("CellClaw 正在运行", AgentState.IDLE, false, HeartbeatState.STOPPED, null))
                 agentLoop.loadHistory()
                 observeState()
                 heartbeatManager.start(wakeLock)
@@ -91,17 +91,17 @@ class CellClawService : Service() {
                         when (snapshot.heartbeatState) {
                             HeartbeatState.ACTIVE -> {
                                 val ctx = snapshot.taskContext
-                                if (ctx != null) "Monitoring: $ctx" else "Idle"
+                                if (ctx != null) "监控中: $ctx" else "空闲"
                             }
-                            HeartbeatState.POLLING -> "Checking..."
-                            HeartbeatState.STOPPED -> "Idle"
+                            HeartbeatState.POLLING -> "检查中..."
+                            HeartbeatState.STOPPED -> "空闲"
                         }
                     }
-                    AgentState.THINKING -> "Thinking..."
-                    AgentState.EXECUTING_TOOLS -> "Executing tools..."
-                    AgentState.WAITING_APPROVAL -> "Waiting for approval (${snapshot.requests.size} pending)"
-                    AgentState.PAUSED -> "Paused"
-                    AgentState.ERROR -> "Error occurred"
+                    AgentState.THINKING -> "思考中..."
+                    AgentState.EXECUTING_TOOLS -> "正在执行工具..."
+                    AgentState.WAITING_APPROVAL -> "等待审批 (${snapshot.requests.size} 个待处理)"
+                    AgentState.PAUSED -> "已暂停"
+                    AgentState.ERROR -> "发生错误"
                 }
                 val notification = buildNotification(text, snapshot.agentState, hasPending, snapshot.heartbeatState, snapshot.taskContext)
                 val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
@@ -155,9 +155,9 @@ class CellClawService : Service() {
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY)
-            .setLabel("Ask CellClaw...")
+            .setLabel("问 CellClaw...")
             .build()
-        val replyAction = NotificationCompat.Action.Builder(0, "Reply", replyIntent)
+        val replyAction = NotificationCompat.Action.Builder(0, "回复", replyIntent)
             .addRemoteInput(remoteInput)
             .build()
 
@@ -194,13 +194,13 @@ class CellClawService : Service() {
                 },
                 PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "Approve All", approveIntent)
-            builder.addAction(0, "Deny All", denyIntent)
-            builder.addAction(0, if (isPaused) "Resume" else "Pause", toggleAction)
+            builder.addAction(0, "全部允许", approveIntent)
+            builder.addAction(0, "全部拒绝", denyIntent)
+            builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
         } else {
-            builder.addAction(0, "Stop", stopIntent)
-            builder.addAction(0, if (isPaused) "Resume" else "Pause", toggleAction)
-            builder.addAction(0, "Explain Screen", explainIntent)
+            builder.addAction(0, "停止", stopIntent)
+            builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
+            builder.addAction(0, "解释屏幕", explainIntent)
         }
         builder.addAction(replyAction)
 

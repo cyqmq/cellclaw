@@ -27,7 +27,7 @@ fun ApprovalScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Pending Approvals") },
+                title = { Text("待审批") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -101,13 +101,13 @@ private fun ApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = onDeny, modifier = Modifier.weight(1f)) {
-                    Text("Deny")
+                    Text("拒绝")
                 }
                 Button(onClick = onApprove, modifier = Modifier.weight(1f)) {
-                    Text("Approve")
+                    Text("允许")
                 }
                 TextButton(onClick = onAlwaysAllow) {
-                    Text("Always")
+                    Text("总是")
                 }
             }
         }

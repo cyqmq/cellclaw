@@ -20,6 +20,7 @@ class OpenAIProvider @Inject constructor() : Provider {
 
     private var apiKey: String = ""
     private var model: String = DEFAULT_MODEL
+    private var baseUrl: String = DEFAULT_BASE_URL
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -35,16 +36,17 @@ class OpenAIProvider @Inject constructor() : Provider {
     // Maps sanitized names (dots replaced with underscores) back to original tool names
     private val toolNameMap = mutableMapOf<String, String>()
 
-    fun configure(apiKey: String, model: String = DEFAULT_MODEL) {
+    fun configure(apiKey: String, model: String = DEFAULT_MODEL, baseUrl: String = DEFAULT_BASE_URL) {
         this.apiKey = apiKey
         this.model = model
+        this.baseUrl = baseUrl
     }
 
     override suspend fun complete(request: CompletionRequest): CompletionResponse =
         withContext(Dispatchers.IO) {
             val body = buildRequestBody(request)
             val httpRequest = Request.Builder()
-                .url(API_URL)
+                .url("${baseUrl.trimEnd('/')}/chat/completions")
                 .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Content-Type", "application/json")
                 .post(body.toRequestBody("application/json".toMediaType()))
@@ -239,7 +241,7 @@ class OpenAIProvider @Inject constructor() : Provider {
     }
 
     companion object {
-        const val API_URL = "https://api.openai.com/v1/chat/completions"
+        const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
         const val DEFAULT_MODEL = "gpt-5.2"
     }
 }

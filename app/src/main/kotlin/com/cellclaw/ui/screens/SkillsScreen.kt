@@ -27,7 +27,7 @@ fun SkillsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Skills") },
+                title = { Text("技能") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -135,33 +135,33 @@ private fun AddSkillDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Skill") },
+        title = { Text("新建技能") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name") },
+                    label = { Text("名称") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description") },
+                    label = { Text("描述") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = trigger,
                     onValueChange = { trigger = it },
-                    label = { Text("Trigger phrase") },
+                    label = { Text("触发短语") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = steps,
                     onValueChange = { steps = it },
-                    label = { Text("Steps (one per line)") },
+                    label = { Text("步骤（每行一个）") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
@@ -172,11 +172,11 @@ private fun AddSkillDialog(
                 onClick = { onAdd(name, description, trigger, steps) },
                 enabled = name.isNotBlank()
             ) {
-                Text("Add")
+                Text("添加")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
 }

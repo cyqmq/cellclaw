@@ -69,12 +69,12 @@ class ChatViewModel @Inject constructor(
                     is AgentEvent.UserMessage -> addMessage("user", event.text)
                     is AgentEvent.AssistantText -> addMessage("assistant", event.text)
                     is AgentEvent.ToolCallStart -> addMessage(
-                        "tool", "Calling ${event.name}...",
+                        "tool", "调用 ${event.name}...",
                         toolName = event.name
                     )
                     is AgentEvent.ToolCallResult -> addMessage(
                         "tool",
-                        if (event.result.success) "Done" else "Error: ${event.result.error}",
+                        if (event.result.success) "完成" else "错误: ${event.result.error}",
                         toolName = event.name
                     )
                     is AgentEvent.ToolCallDenied -> addMessage(

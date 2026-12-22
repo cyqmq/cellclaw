@@ -59,7 +59,7 @@ class CellClawTileService : TileService() {
 
         // Set tile to capturing state
         tile.state = Tile.STATE_UNAVAILABLE
-        tile.label = "Capturing..."
+        tile.label = "截图中..."
         tile.updateTile()
 
         tileScope.launch {
@@ -71,7 +71,7 @@ class CellClawTileService : TileService() {
                     buildJsonObject { put("include_base64", false) }
                 )
                 if (!captureResult.success) {
-                    postResultNotification("Screenshot failed: ${captureResult.error}")
+                    postResultNotification("截图失败: ${captureResult.error}")
                     restoreTile()
                     return@launch
                 }
@@ -81,7 +81,7 @@ class CellClawTileService : TileService() {
                         ?.let { (it as? JsonPrimitive)?.content }
                 }
                 if (filePath == null) {
-                    postResultNotification("Screenshot failed: no file path")
+                    postResultNotification("截图失败: 无文件路径")
                     restoreTile()
                     return@launch
                 }
@@ -95,14 +95,14 @@ class CellClawTileService : TileService() {
                     val analysis = analyzeResult.data?.let { data ->
                         (data as? JsonObject)?.get("analysis")
                             ?.let { (it as? JsonPrimitive)?.content }
-                    } ?: "Analysis complete"
+                    } ?: "分析完成"
                     postResultNotification(analysis)
                 } else {
-                    postResultNotification("Analysis failed: ${analyzeResult.error}")
+                    postResultNotification("分析失败: ${analyzeResult.error}")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Tile screenshot+explain failed: ${e.message}")
-                postResultNotification("Error: ${e.message}")
+                postResultNotification("错误: ${e.message}")
             } finally {
                 restoreTile()
             }
@@ -125,23 +125,23 @@ class CellClawTileService : TileService() {
                 }
                 AgentState.THINKING -> {
                     tile.state = Tile.STATE_ACTIVE
-                    tile.label = "Thinking..."
+                    tile.label = "思考中..."
                 }
                 AgentState.EXECUTING_TOOLS -> {
                     tile.state = Tile.STATE_ACTIVE
-                    tile.label = "Working..."
+                    tile.label = "工作中..."
                 }
                 AgentState.WAITING_APPROVAL -> {
                     tile.state = Tile.STATE_ACTIVE
-                    tile.label = "Approval"
+                    tile.label = "审批中"
                 }
                 AgentState.PAUSED -> {
                     tile.state = Tile.STATE_INACTIVE
-                    tile.label = "Paused"
+                    tile.label = "已暂停"
                 }
                 AgentState.ERROR -> {
                     tile.state = Tile.STATE_INACTIVE
-                    tile.label = "Error"
+                    tile.label = "错误"
                 }
             }
         } catch (e: Exception) {
@@ -159,7 +159,7 @@ class CellClawTileService : TileService() {
 
     private fun postResultNotification(text: String) {
         val notification = NotificationCompat.Builder(this, CellClawApp.CHANNEL_ALERTS)
-            .setContentTitle("Screen Analysis")
+            .setContentTitle("屏幕分析")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(R.drawable.ic_notification)

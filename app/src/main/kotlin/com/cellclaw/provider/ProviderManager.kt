@@ -19,12 +19,29 @@ class ProviderManager @Inject constructor(
     private val geminiProvider: GeminiProvider,
     private val openRouterProvider: OpenRouterProvider
 ) {
-    private val providers = mapOf(
-        "anthropic" to anthropicProvider,
-        "openai" to openAIProvider,
-        "gemini" to geminiProvider,
-        "openrouter" to openRouterProvider
+    /**
+     * 国产大模型厂商（均走 OpenAI 兼容 /chat/completions 协议）。
+     * type -> 该厂商的 base URL。
+     */
+    private val domesticBaseUrls = mapOf(
+        "deepseek" to "https://api.deepseek.com/v1",
+        "kimi" to "https://api.moonshot.cn/v1",
+        "glm" to "https://open.bigmodel.cn/api/paas/v4",
+        "qwen" to "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "doubao" to "https://ark.cn-beijing.volces.com/api/v3",
+        "minimax" to "https://api.minimax.chat/v1",
+        "stepfun" to "https://api.stepfun.com/v1",
+        "ernie" to "https://qianfan.baidubce.com/v2"
     )
+
+    private val providers = buildMap {
+        put("anthropic", anthropicProvider)
+        put("openai", openAIProvider)
+        put("gemini", geminiProvider)
+        put("openrouter", openRouterProvider)
+        // 国产厂商共用 OpenAI 兼容 Provider
+        domesticBaseUrls.keys.forEach { put(it, openAIProvider) }
+    }
 
     /** Get the currently active provider, configured with its API key */
     fun activeProvider(): Provider {
@@ -57,7 +74,32 @@ class ProviderManager @Inject constructor(
             models = listOf("gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.5-pro")),
         ProviderInfo("openrouter", "OpenRouter", "google/gemini-2.5-flash",
             secureKeyStore.hasApiKey("openrouter"),
-            models = listOf("google/gemini-2.5-flash", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4.6", "openai/gpt-5.2"))
+            models = listOf("google/gemini-2.5-flash", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4.6", "openai/gpt-5.2")),
+        // ---- 国产厂商 ----
+        ProviderInfo("deepseek", "DeepSeek 深度求索", "deepseek-chat",
+            secureKeyStore.hasApiKey("deepseek"),
+            models = listOf("deepseek-chat", "deepseek-reasoner")),
+        ProviderInfo("kimi", "Kimi 月之暗面", "moonshot-v1-8k",
+            secureKeyStore.hasApiKey("kimi"),
+            models = listOf("moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2-0711-preview", "kimi-latest")),
+        ProviderInfo("glm", "智谱 GLM", "glm-4-flash",
+            secureKeyStore.hasApiKey("glm"),
+            models = listOf("glm-4-flash", "glm-4-plus", "glm-4-air", "glm-4-long", "glm-4v-flash")),
+        ProviderInfo("qwen", "通义千问 Qwen", "qwen-plus",
+            secureKeyStore.hasApiKey("qwen"),
+            models = listOf("qwen-max", "qwen-plus", "qwen-turbo", "qwen2.5-72b-instruct", "qwen-vl-plus")),
+        ProviderInfo("doubao", "豆包 Doubao (火山方舟)", "doubao-pro-32k",
+            secureKeyStore.hasApiKey("doubao"),
+            models = listOf("doubao-pro-32k", "doubao-pro-128k", "doubao-lite-32k", "doubao-1-5-pro-32k-250115")),
+        ProviderInfo("minimax", "MiniMax", "MiniMax-Text-01",
+            secureKeyStore.hasApiKey("minimax"),
+            models = listOf("MiniMax-Text-01", "abab6.5s-chat", "abab6.5g-chat")),
+        ProviderInfo("stepfun", "阶跃星辰 StepFun", "step-2-16k",
+            secureKeyStore.hasApiKey("stepfun"),
+            models = listOf("step-2-16k", "step-1-8k", "step-1-32k")),
+        ProviderInfo("ernie", "百度文心 (千帆)", "ernie-4.0-8k",
+            secureKeyStore.hasApiKey("ernie"),
+            models = listOf("ernie-4.0-8k", "ernie-4.0-turbo-8k", "ernie-3.5-8k", "ernie-speed-8k"))
     )
 
     /** Check if a provider has an API key configured */
@@ -78,7 +120,11 @@ class ProviderManager @Inject constructor(
         val model = appConfig.model
         when (provider) {
             is AnthropicProvider -> provider.configure(apiKey, model)
-            is OpenAIProvider -> provider.configure(apiKey, model)
+            is OpenAIProvider -> provider.configure(
+                apiKey,
+                model,
+                domesticBaseUrls[type] ?: OpenAIProvider.DEFAULT_BASE_URL
+            )
             is GeminiProvider -> provider.configure(apiKey, model)
             is OpenRouterProvider -> provider.configure(apiKey, model)
         }

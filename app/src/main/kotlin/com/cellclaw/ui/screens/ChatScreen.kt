@@ -87,15 +87,15 @@ fun ChatScreen(
                             Badge { Text("${pendingApprovals.size}") }
                         }) {
                             IconButton(onClick = onNavigateToApprovals) {
-                                Icon(Icons.Default.Notifications, "Approvals")
+                                Icon(Icons.Default.Notifications, "审批")
                             }
                         }
                     }
                     IconButton(onClick = onNavigateToSkills) {
-                        Icon(Icons.Default.Star, "Skills")
+                        Icon(Icons.Default.Star, "技能")
                     }
                     IconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, "Settings")
+                        Icon(Icons.Default.Settings, "设置")
                     }
                 }
             )
@@ -129,7 +129,7 @@ fun ChatScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Notification listener disabled",
+                            text = "通知读取服务未启用",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.weight(1f)
@@ -140,7 +140,7 @@ fun ChatScreen(
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         }) {
-                            Text("Enable")
+                            Text("去启用")
                         }
                     }
                 }
@@ -171,7 +171,7 @@ fun ChatScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Overlay permission required",
+                            text = "需要悬浮窗权限",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
@@ -184,7 +184,7 @@ fun ChatScreen(
                                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         }) {
-                            Text("Grant")
+                            Text("去授权")
                         }
                     }
                 }
@@ -208,7 +208,7 @@ fun ChatScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Accessibility service disabled",
+                            text = "无障碍服务未启用",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
@@ -234,7 +234,7 @@ fun ChatScreen(
                                 )
                             }
                         }) {
-                            Text("Enable")
+                            Text("去启用")
                         }
                     }
                 }
@@ -297,10 +297,10 @@ fun ChatScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = when (agentState) {
-                                    "thinking" -> "Thinking..."
-                                    "executing_tools" -> "Running tools..."
-                                    "waiting_approval" -> "Approval needed"
-                                    "paused" -> "Paused"
+                                    "thinking" -> "思考中..."
+                                    "executing_tools" -> "正在执行工具..."
+                                    "waiting_approval" -> "需要审批"
+                                    "paused" -> "已暂停"
                                     else -> agentState
                                 },
                                 style = MaterialTheme.typography.labelMedium,
@@ -315,7 +315,7 @@ fun ChatScreen(
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Stop",
+                                    contentDescription = "停止",
                                     modifier = Modifier.size(18.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -333,7 +333,7 @@ fun ChatScreen(
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Text(
-                                        text = "Allow ${request.toolName}?",
+                                        text = "允许 ${request.toolName}？",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -354,20 +354,20 @@ fun ChatScreen(
                                             modifier = Modifier.weight(1f),
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Deny", style = MaterialTheme.typography.labelSmall)
+                                            Text("拒绝", style = MaterialTheme.typography.labelSmall)
                                         }
                                         Button(
                                             onClick = { viewModel.respondToApproval(request.id, ApprovalResult.APPROVED) },
                                             modifier = Modifier.weight(1f),
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Approve", style = MaterialTheme.typography.labelSmall)
+                                            Text("允许", style = MaterialTheme.typography.labelSmall)
                                         }
                                         TextButton(
                                             onClick = { viewModel.respondToApproval(request.id, ApprovalResult.ALWAYS_ALLOW) },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Always", style = MaterialTheme.typography.labelSmall)
+                                            Text("总是", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -424,7 +424,7 @@ fun ChatScreen(
                     onValueChange = { inputText = it },
                     modifier = Modifier.weight(1f),
                     placeholder = {
-                        Text(if (isAgentRunning) "Send instructions..." else "Message CellClaw...")
+                        Text(if (isAgentRunning) "输入指令..." else "给 CellClaw 发消息...")
                     },
                     shape = RoundedCornerShape(24.dp),
                     maxLines = 4
@@ -442,7 +442,7 @@ fun ChatScreen(
                     ) {
                         Icon(
                             if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                            contentDescription = if (isListening) "Stop listening" else "Start voice input",
+                            contentDescription = if (isListening) "停止录音" else "开始语音输入",
                             tint = if (isListening) MaterialTheme.colorScheme.error
                                    else MaterialTheme.colorScheme.primary
                         )
@@ -462,7 +462,7 @@ fun ChatScreen(
                     },
                     enabled = inputText.isNotBlank()
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Send")
+                    Icon(Icons.AutoMirrored.Filled.Send, "发送")
                 }
             }
         }

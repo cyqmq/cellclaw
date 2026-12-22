@@ -39,7 +39,7 @@ class BiometricGate @Inject constructor() {
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("CellClaw Authentication")
             .setSubtitle(reason)
-            .setNegativeButtonText("Cancel")
+            .setNegativeButtonText("取消")
             .build()
 
         activity.runOnUiThread { prompt.authenticate(info) }

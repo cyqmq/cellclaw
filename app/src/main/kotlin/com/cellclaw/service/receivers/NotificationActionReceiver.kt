@@ -74,7 +74,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     buildJsonObject { put("include_base64", false) }
                 )
                 if (!captureResult.success) {
-                    postResultNotification(context, "Screenshot failed: ${captureResult.error}")
+                    postResultNotification(context, "截图失败: ${captureResult.error}")
                     return@launch
                 }
 
@@ -83,7 +83,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 }
                 if (filePath == null) {
-                    postResultNotification(context, "Screenshot failed: no file path")
+                    postResultNotification(context, "截图失败: 无文件路径")
                     return@launch
                 }
 

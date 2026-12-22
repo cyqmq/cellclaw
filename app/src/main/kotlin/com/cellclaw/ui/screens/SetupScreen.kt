@@ -48,7 +48,7 @@ fun SetupScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Welcome to CellClaw") })
+            TopAppBar(title = { Text("欢迎使用 CellClaw") })
         }
     ) { padding ->
         Column(
@@ -67,11 +67,11 @@ fun SetupScreen(
             when (currentStep) {
                 0 -> {
                     Text(
-                        "Choose your AI provider",
+                        "选择你的 AI 服务商",
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        "CellClaw supports multiple AI providers. Pick one and enter your API key.",
+                        "CellClaw 支持多家 AI 服务商。选择一个并填入你的 API 密钥。",
                         style = MaterialTheme.typography.bodyLarge
                     )
 
@@ -113,7 +113,7 @@ fun SetupScreen(
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        "Default model: ${provider.defaultModel}",
+                                        "默认模型: ${provider.defaultModel}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -138,10 +138,10 @@ fun SetupScreen(
                         label = {
                             Text(
                                 when (selectedProvider) {
-                                    "anthropic" -> "Anthropic API Key"
-                                    "openai" -> "OpenAI API Key"
-                                    "gemini" -> "Google AI API Key"
-                                    else -> "API Key"
+                                    "anthropic" -> "Anthropic API 密钥"
+                                    "openai" -> "OpenAI API 密钥"
+                                    "gemini" -> "Google AI API 密钥"
+                                    else -> "API 密钥"
                                 }
                             )
                         },
@@ -162,9 +162,9 @@ fun SetupScreen(
                     )
 
                     val keyHint = when (selectedProvider) {
-                        "anthropic" -> "Starts with sk-ant-"
-                        "openai" -> "Starts with sk-"
-                        "gemini" -> "Starts with AIza"
+                        "anthropic" -> "以 sk-ant- 开头"
+                        "openai" -> "以 sk- 开头"
+                        "gemini" -> "以 AIza 开头"
                         else -> ""
                     }
                     if (keyHint.isNotEmpty()) {
@@ -183,24 +183,24 @@ fun SetupScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = apiKey.length >= 10
                     ) {
-                        Text("Continue")
+                        Text("继续")
                     }
                 }
 
                 1 -> {
                     Text(
-                        "Tell CellClaw about you",
+                        "介绍一下你自己",
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        "This helps CellClaw personalize its responses.",
+                        "这有助于 CellClaw 个性化它的回答。",
                         style = MaterialTheme.typography.bodyLarge
                     )
 
                     OutlinedTextField(
                         value = userName,
                         onValueChange = { userName = it },
-                        label = { Text("Your name") },
+                        label = { Text("你的名字") },
                         leadingIcon = { Icon(Icons.Default.Person, null) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
@@ -213,24 +213,24 @@ fun SetupScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Continue")
+                        Text("继续")
                     }
 
                     TextButton(
                         onClick = { currentStep = 2 },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Skip")
+                        Text("跳过")
                     }
                 }
 
                 2 -> {
                     Text(
-                        "Choose autonomy level",
+                        "选择自主级别",
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        "How much freedom should CellClaw have? You can change this anytime in Settings.",
+                        "CellClaw 应该有多大的自由度？你可以在设置里随时更改。",
                         style = MaterialTheme.typography.bodyLarge
                     )
 
@@ -291,7 +291,7 @@ fun SetupScreen(
                         onClick = { currentStep = 3 },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Continue")
+                        Text("继续")
                     }
                 }
 
@@ -322,11 +322,11 @@ fun SetupScreen(
                     }
 
                     Text(
-                        "Permissions",
+                        "权限",
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        "CellClaw needs these permissions to work. Tap each one to open settings.",
+                        "CellClaw 需要这些权限才能工作。点击每一项打开系统设置。",
                         style = MaterialTheme.typography.bodyLarge
                     )
 
@@ -334,8 +334,8 @@ fun SetupScreen(
 
                     // Overlay permission
                     PermissionRow(
-                        title = "Display over other apps",
-                        description = "Required for the floating bubble overlay",
+                        title = "在其他应用上层显示",
+                        description = "悬浮球悬浮窗所需",
                         granted = overlayGranted,
                         onClick = {
                             val intent = Intent(
@@ -350,8 +350,8 @@ fun SetupScreen(
 
                     // Accessibility permission
                     PermissionRow(
-                        title = "Accessibility service",
-                        description = "Required for screen reading and app automation",
+                        title = "无障碍服务",
+                        description = "读取屏幕和操作应用所需",
                         granted = accessibilityGranted,
                         onClick = { openAccessibilitySettings(context) }
                     )
@@ -360,8 +360,8 @@ fun SetupScreen(
 
                     // Notification listener
                     PermissionRow(
-                        title = "Notification listener",
-                        description = "Required to read and act on notifications",
+                        title = "通知使用权",
+                        description = "读取和操作通知所需",
                         granted = notifListenerGranted,
                         onClick = {
                             context.startActivity(
@@ -380,12 +380,12 @@ fun SetupScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = allGranted
                     ) {
-                        Text("Start CellClaw")
+                        Text("启动 CellClaw")
                     }
 
                     if (!allGranted) {
                         Text(
-                            "Grant all permissions above to continue",
+                            "请先授予以上所有权限",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 4.dp)
@@ -432,11 +432,11 @@ private fun PermissionRow(
             if (granted) {
                 Icon(
                     Icons.Default.Check,
-                    contentDescription = "Granted",
+                    contentDescription = "已授予",
                     tint = MaterialTheme.colorScheme.primary
                 )
             } else {
-                TextButton(onClick = onClick) { Text("Grant") }
+                TextButton(onClick = onClick) { Text("授权") }
             }
         }
     }
