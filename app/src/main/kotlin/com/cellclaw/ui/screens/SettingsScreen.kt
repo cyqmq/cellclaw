@@ -334,7 +334,7 @@ fun SettingsScreen(
                     label = "自动检查更新",
                     checked = autoCheckUpdates,
                     onCheckedChange = { viewModel.setAutoCheckUpdates(it) },
-                    subtitle = "启动时检查 GitHub Releases 新版本"
+                    subtitle = "进入应用时检查新版本，后台下载并提示安装"
                 )
             }
 

@@ -140,6 +140,40 @@ class AppConfig @Inject constructor(
         get() = prefs.getString("last_update_notified_tag", "") ?: ""
         set(value) = prefs.edit().putString("last_update_notified_tag", value).apply()
 
+    /** 最近一次自动检查更新时间（毫秒），用于前台节流 */
+    var lastUpdateCheckAt: Long
+        get() = prefs.getLong("last_update_check_at", 0L)
+        set(value) = prefs.edit().putLong("last_update_check_at", value).apply()
+
+    /** 正在下载 / 已下载的更新信息（用于进程重建后恢复状态） */
+    var updateDownloadId: Long
+        get() = prefs.getLong("update_download_id", -1L)
+        set(value) = prefs.edit().putLong("update_download_id", value).apply()
+
+    var updateVersion: String
+        get() = prefs.getString("update_version", "") ?: ""
+        set(value) = prefs.edit().putString("update_version", value).apply()
+
+    var updateTag: String
+        get() = prefs.getString("update_tag", "") ?: ""
+        set(value) = prefs.edit().putString("update_tag", value).apply()
+
+    var updateReleaseUrl: String
+        get() = prefs.getString("update_release_url", "") ?: ""
+        set(value) = prefs.edit().putString("update_release_url", value).apply()
+
+    var updateApkUrl: String
+        get() = prefs.getString("update_apk_url", "") ?: ""
+        set(value) = prefs.edit().putString("update_apk_url", value).apply()
+
+    var updateFileName: String
+        get() = prefs.getString("update_file_name", "") ?: ""
+        set(value) = prefs.edit().putString("update_file_name", value).apply()
+
+    var updateReady: Boolean
+        get() = prefs.getBoolean("update_ready", false)
+        set(value) = prefs.edit().putBoolean("update_ready", value).apply()
+
     /** 工具审批策略持久化（全量映射） */
     var savedPolicies: String
         get() = prefs.getString("saved_policies", "") ?: ""

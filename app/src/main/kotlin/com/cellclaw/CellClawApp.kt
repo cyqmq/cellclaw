@@ -1,13 +1,16 @@
 package com.cellclaw
 
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.os.Bundle
 import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.cellclaw.update.UpdateCheckWorker
+import com.cellclaw.update.UpdateManager
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import androidx.hilt.work.HiltWorkerFactory
@@ -19,6 +22,11 @@ class CellClawApp : Application(), Configuration.Provider {
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
+    @Inject
+    lateinit var updateManager: UpdateManager
+
+    private var startedActivities = 0
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -26,8 +34,29 @@ class CellClawApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        trackForeground()
         createNotificationChannels()
         scheduleUpdateChecks()
+    }
+
+    private fun trackForeground() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                startedActivities++
+                updateManager.setAppInForeground(true)
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                if (startedActivities == 0) updateManager.setAppInForeground(false)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 
     private fun scheduleUpdateChecks() {
@@ -46,7 +75,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_service),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "CellClaw 运行状态，可直接在通知栏提问"
+            description = "CellClaw 运行状态与前台通知"
             setShowBadge(false)
         }
 
@@ -55,7 +84,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_approvals),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "工具执行前的审批请求"
+            description = "工具执行前的人工审批"
         }
 
         val alertChannel = NotificationChannel(
@@ -63,7 +92,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_alerts),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "任务结果与一般提醒"
+            description = "更新与一般提醒"
         }
 
         val wakeWordChannel = NotificationChannel(
@@ -71,7 +100,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_wake_word),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "唤醒词检测运行状态"
+            description = "唤醒词监听状态"
             setShowBadge(false)
         }
 

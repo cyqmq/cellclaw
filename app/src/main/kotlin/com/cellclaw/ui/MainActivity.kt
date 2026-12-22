@@ -3,7 +3,6 @@ package com.cellclaw.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -17,10 +16,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -30,9 +33,9 @@ import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.screens.*
 import com.cellclaw.ui.theme.CellClawTheme
-import com.cellclaw.update.UpdateChecker
+import com.cellclaw.update.UpdateManager
+import com.cellclaw.update.UpdateState
 import dagger.hilt.android.AndroidEntryPoint
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -41,19 +44,18 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var appConfig: AppConfig
     @Inject lateinit var providerManager: ProviderManager
-    @Inject lateinit var updateChecker: UpdateChecker
-
-    private var pendingUpdate by mutableStateOf<UpdateChecker.UpdateInfo?>(null)
+    @Inject lateinit var updateManager: UpdateManager
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) checkUpdates()
+        // 应用内更新不依赖应用通知权限（下载进度由系统 DownloadManager 展示）
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleUpdateIntent(intent)
 
         // Handle debug setup via adb: am start -n com.cellclaw/.ui.MainActivity
         //   --es provider "openrouter" --es api_key "sk-or-..." --es model "google/gemini-2.5-flash"
@@ -66,13 +68,22 @@ class MainActivity : ComponentActivity() {
             if (appConfig.overlayEnabled && Settings.canDrawOverlays(this)) {
                 startForegroundService(Intent(this, OverlayService::class.java))
             }
-            // 申请通知权限（Android 13+），否则更新/审批通知会被系统静默丢弃
+            // 申请通知权限（Android 13+），审批/提醒类通知需要
             requestNotificationPermissionIfNeeded()
-            // 自动检查更新（没有通知权限时改用应用内对话框提示）
-            checkUpdates()
         }
 
         val pendingMessage = intent?.getStringExtra("message")
+
+        // 前台下载完成后自动拉起安装器（只消费一次）
+        lifecycleScope.launch {
+            updateManager.state.collect { state ->
+                if (state is UpdateState.Ready &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                ) {
+                    updateManager.tryPendingAutoInstall()
+                }
+            }
+        }
 
         setContent {
             CellClawTheme {
@@ -213,27 +224,127 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // 无通知权限/通知未弹出时，在应用内提示更新
-                pendingUpdate?.let { info ->
-                    val url = info.apkUrl ?: info.releaseUrl
+                // ── 应用内更新状态对话框 ─────────────────────────────────
+                val updateState by updateManager.state.collectAsState()
+                val showInstallPermission by updateManager.showInstallPermissionPrompt.collectAsState()
+                var dismissedUpdateKey by remember { mutableStateOf<String?>(null) }
+
+                val dialogKey = when (val s = updateState) {
+                    is UpdateState.Available -> "available:${s.info.version}"
+                    is UpdateState.Downloading -> "downloading:${s.info.version}"
+                    is UpdateState.Ready -> "ready:${s.info.version}"
+                    is UpdateState.Failed -> "failed:${s.message}:${s.info?.version}"
+                    else -> null
+                }
+
+                if (dialogKey != null && dismissedUpdateKey != dialogKey) {
+                    when (val s = updateState) {
+                        is UpdateState.Available -> {
+                            AlertDialog(
+                                onDismissRequest = { dismissedUpdateKey = dialogKey },
+                                title = { Text("发现新版本 v${s.info.version}") },
+                                text = { Text("新版本已发布。可在应用内后台下载并直接安装，不再跳转浏览器。") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        dismissedUpdateKey = dialogKey
+                                        updateManager.startDownload(s.info)
+                                    }) { Text("后台下载") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("稍后") }
+                                }
+                            )
+                        }
+                        is UpdateState.Downloading -> {
+                            AlertDialog(
+                                onDismissRequest = { dismissedUpdateKey = dialogKey },
+                                title = { Text("正在后台下载 v${s.info.version}") },
+                                text = { Text("系统下载服务会在后台继续下载，通知栏可查看进度；完成后会自动调起系统安装器。若应用在后台，会先发「点击安装」通知。") },
+                                confirmButton = {
+                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("隐藏") }
+                                }
+                            )
+                        }
+                        is UpdateState.Ready -> {
+                            AlertDialog(
+                                onDismissRequest = { dismissedUpdateKey = dialogKey },
+                                title = { Text("新版本 v${s.info.version} 已下载") },
+                                text = { Text("已校验安装包签名。点击「立即安装」会调起系统安装器完成更新。") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        dismissedUpdateKey = dialogKey
+                                        updateManager.installReady()
+                                    }) { Text("立即安装") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("稍后") }
+                                }
+                            )
+                        }
+                        is UpdateState.Failed -> {
+                            AlertDialog(
+                                onDismissRequest = { dismissedUpdateKey = dialogKey },
+                                title = { Text("更新失败") },
+                                text = { Text(s.message) },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        dismissedUpdateKey = dialogKey
+                                        if (s.info?.apkUrl != null) {
+                                            updateManager.startDownload(s.info)
+                                        } else {
+                                            updateManager.manualCheck()
+                                        }
+                                    }) { Text(if (s.info?.apkUrl != null) "重试" else "重新检查") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("关闭") }
+                                }
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+
+                if (showInstallPermission) {
                     AlertDialog(
-                        onDismissRequest = { pendingUpdate = null },
-                        title = { Text("发现新版本 v${info.version}") },
-                        text = { Text("CellClaw 新版本已发布，前往下载安装。") },
+                        onDismissRequest = { updateManager.dismissInstallPermissionPrompt() },
+                        title = { Text("需要允许安装未知应用") },
+                        text = { Text("系统要求为 CellClaw 开启「安装未知应用」才能安装更新。授权后返回会自动继续安装。") },
                         confirmButton = {
                             TextButton(onClick = {
-                                pendingUpdate = null
-                                try {
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                } catch (_: Exception) {}
-                            }) { Text("前往下载") }
+                                updateManager.dismissInstallPermissionPrompt()
+                                updateManager.installReady()
+                            }) { Text("去授权") }
                         },
                         dismissButton = {
-                            TextButton(onClick = { pendingUpdate = null }) { Text("稍后") }
+                            TextButton(onClick = { updateManager.dismissInstallPermissionPrompt() }) { Text("稍后") }
                         }
                     )
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (appConfig.isSetupComplete) updateManager.onAppForeground()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateManager.onHostResume()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateIntent(intent)
+    }
+
+    private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateManager.EXTRA_INSTALL_UPDATE, false) == true) {
+            updateManager.requestInstallFromNotification()
+            intent.removeExtra(UpdateManager.EXTRA_INSTALL_UPDATE)
         }
     }
 
@@ -242,37 +353,6 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    private fun checkUpdates() {
-        if (!appConfig.autoCheckUpdates) return
-        // 先展示上次因无法发通知而暂存的更新
-        val pendingVersion = appConfig.pendingUpdateVersion
-        val pendingUrl = appConfig.pendingUpdateUrl
-        if (pendingVersion.isNotBlank() && pendingUrl.isNotBlank() && updateChecker.isNewer(pendingVersion)) {
-            if (updateChecker.canNotify()) {
-                appConfig.pendingUpdateVersion = ""
-                appConfig.pendingUpdateUrl = ""
-            } else {
-                pendingUpdate = UpdateChecker.UpdateInfo(
-                    version = pendingVersion,
-                    tag = "v$pendingVersion",
-                    releaseUrl = pendingUrl,
-                    apkUrl = pendingUrl
-                )
-            }
-        }
-        lifecycleScope.launch {
-            val info = updateChecker.check() ?: return@launch
-            if (!updateChecker.isNewer(info.version)) return@launch
-            val notified = updateChecker.notifyUpdate(info)
-            if (!notified) {
-                val url = info.apkUrl ?: info.releaseUrl
-                appConfig.pendingUpdateVersion = info.version
-                appConfig.pendingUpdateUrl = url
-                pendingUpdate = info
-            }
         }
     }
 

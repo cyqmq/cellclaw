@@ -12,7 +12,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -30,9 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.R
 import com.cellclaw.ui.viewmodel.AboutViewModel
+import com.cellclaw.update.UpdateState
 
 /**
- * 关于页：应用信息、版本、检查更新、项目主页与许可。
+ * 关于页：版本信息、检查更新（下载/安装状态由全局更新对话框统一展示）、项目页与开源协议。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,12 +45,22 @@ fun AboutScreen(
 ) {
     val context = LocalContext.current
     val version = viewModel.currentVersion
-    val checkState by viewModel.checkState.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
 
     fun open(url: String) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {}
+    }
+
+    val updateSubtitle = when (val s = updateState) {
+        is UpdateState.Checking -> "正在检查..."
+        is UpdateState.UpToDate -> "已是最新版本"
+        is UpdateState.Downloading -> "正在后台下载 v${s.info.version}..."
+        is UpdateState.Ready -> "v${s.info.version} 已下载，点击安装"
+        is UpdateState.Available -> "发现新版本 v${s.info.version}，点击查看"
+        is UpdateState.Failed -> "上次检查失败，点击重试"
+        else -> "当前版本 v$version"
     }
 
     Scaffold(
@@ -102,8 +115,8 @@ fun AboutScreen(
             Spacer(Modifier.height(16.dp))
 
             Text(
-                "运行在手机本地的 Android AI 助手。通过通知栏、悬浮球直接提问。" +
-                    "支持 Anthropic、OpenAI、Gemini、OpenRouter 及任意 OpenAI 兼容接口。",
+                "不离开当前应用的 Android AI 助手：通知栏、悬浮球、快速回复、屏幕识读，一站直达。" +
+                    "支持 Anthropic、OpenAI、Gemini、OpenRouter 与自定义 OpenAI 兼容接口。",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -115,31 +128,52 @@ fun AboutScreen(
                 Column {
                     LinkRow(
                         icon = {
-                            if (checkState is AboutViewModel.CheckState.Checking) {
+                            if (updateState is UpdateState.Checking) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp
                                 )
                             } else {
-                                Text("🔄", style = MaterialTheme.typography.titleMedium)
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                         },
                         title = "检查更新",
-                        subtitle = if (checkState is AboutViewModel.CheckState.Checking)
-                            "正在检查..." else "当前版本 v$version",
-                        onClick = { viewModel.checkForUpdates() }
+                        subtitle = updateSubtitle,
+                        onClick = {
+                            if (updateState is UpdateState.Ready) {
+                                viewModel.installUpdate()
+                            } else {
+                                viewModel.checkForUpdates()
+                            }
+                        }
                     )
                     HorizontalDivider()
                     LinkRow(
-                        icon = { Text("🌐", style = MaterialTheme.typography.titleMedium) },
+                        icon = {
+                            Icon(
+                                Icons.Default.Language,
+                                null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
                         title = "项目主页",
                         subtitle = "github.com/cyqmq/cellclaw",
                         onClick = { open("https://github.com/cyqmq/cellclaw") }
                     )
                     HorizontalDivider()
                     LinkRow(
-                        icon = { Icon(Icons.Default.Link, null, tint = MaterialTheme.colorScheme.primary) },
-                        title = "开源许可",
+                        icon = {
+                            Icon(
+                                Icons.Default.Link,
+                                null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = "开源协议",
                         subtitle = "MIT License",
                         onClick = { open("https://github.com/cyqmq/cellclaw/blob/master/LICENSE") }
                     )
@@ -147,47 +181,6 @@ fun AboutScreen(
             }
 
             Spacer(Modifier.height(24.dp))
-        }
-    }
-
-    when (val state = checkState) {
-        is AboutViewModel.CheckState.Checking, null -> Unit
-        is AboutViewModel.CheckState.UpToDate -> {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissResult() },
-                title = { Text("已是最新版本") },
-                text = { Text("当前版本 v$version 已是最新。") },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.dismissResult() }) { Text("好的") }
-                }
-            )
-        }
-        is AboutViewModel.CheckState.Failed -> {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissResult() },
-                title = { Text("检查更新失败") },
-                text = { Text(state.message) },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.dismissResult() }) { Text("知道了") }
-                }
-            )
-        }
-        is AboutViewModel.CheckState.UpdateAvailable -> {
-            val url = state.info.apkUrl ?: state.info.releaseUrl
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissResult() },
-                title = { Text("发现新版本 v${state.info.version}") },
-                text = { Text("新版本已发布，前往下载安装。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        viewModel.dismissResult()
-                        open(url)
-                    }) { Text("前往下载") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissResult() }) { Text("稍后") }
-                }
-            )
         }
     }
 }
