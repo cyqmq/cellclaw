@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,12 +36,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cellclaw.R
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.components.CellClawSwitch
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 
 /**
- * 悬浮窗外观与自定义：可视化预览 + 开关 / 透明度 / 小窗宽度 / 默认形态 / 贴边隐藏 / 重置位置。
+ * 悬浮球外观与自定义：可视化预览 + 开关 / 透明度 / 小窗宽度 / 默认形态 / 贴边隐藏 / 重置位置。
  * 调整后即时刷新正在运行的 OverlayService（无需重启应用）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,7 +97,7 @@ fun OverlayCustomizeScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("悬浮窗外观") },
+                title = { Text("悬浮球外观") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -155,7 +158,7 @@ fun OverlayCustomizeScreen(
                         }
                     }
 
-                    // 迷你工作台预览
+                    // 迷你工作台预览：与 OverlayService 的头部 / 气泡 / 输入栏保持一致
                     val panelFraction = (panelWidthDp / 380f).coerceIn(0.58f, 0.92f)
                     Column(
                         modifier = Modifier
@@ -167,80 +170,86 @@ fun OverlayCustomizeScreen(
                             .padding(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF6366F1))
+                            Image(
+                                painter = painterResource(R.drawable.ic_notification),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(Color(0xFFC7D2FE)),
+                                modifier = Modifier.size(11.dp)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                "CellClaw · 当前模型",
+                                "CellClaw",
                                 color = Color.White,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             Text("—", color = Color(0xFFC7D2FE), fontSize = 11.sp)
-                            Spacer(Modifier.width(6.dp))
-                            Text("✕", color = Color(0xFFC7D2FE), fontSize = 11.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("×", color = Color(0xFFC7D2FE), fontSize = 11.sp)
                         }
-                        Spacer(Modifier.height(2.dp))
                         Text(
-                            if (startExpanded) "启动时直接展开 · 空闲" else "空闲 · 点球展开",
+                            if (startExpanded) "启动时直接展开 · 空闲 · 随时可问" else "空闲 · 随时可问",
                             color = Color(0xFFA5B4FC),
-                            fontSize = 8.sp
+                            fontSize = 8.sp,
+                            modifier = Modifier.padding(top = 1.dp, bottom = 6.dp)
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "识屏提问 · 读取当前屏幕",
-                            color = Color(0xFFC7D2FE),
-                            fontSize = 9.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color(0xFF262A44))
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(
+                                "帮我总结这一页",
+                                color = Color.White,
+                                fontSize = 8.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Color(0xFF4F46E5))
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_notification),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(Color(0xFFA5B4FC)),
+                                modifier = Modifier
+                                    .padding(top = 2.dp, end = 3.dp)
+                                    .size(9.dp)
+                            )
+                            Text(
+                                "好的，我先看当前屏幕…",
+                                color = Color(0xFFE5E7EB),
+                                fontSize = 8.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Color(0xFF23283A))
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "输入消息…",
-                                color = Color(0xFF8B93A7),
-                                fontSize = 9.sp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF2A2A3E))
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                "语音",
-                                color = Color(0xFFC7D2FE),
-                                fontSize = 9.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF2A2A3E))
-                                    .padding(horizontal = 7.dp, vertical = 6.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
+                            Text("输入消息…", color = Color(0xFF8B93A7), fontSize = 8.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("✦ 技能", color = Color(0xFFC7D2FE), fontSize = 8.sp)
+                            Spacer(Modifier.width(4.dp))
+                            Text("识屏", color = Color(0xFFC7D2FE), fontSize = 8.sp)
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 "发送",
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF6B7280),
+                                fontSize = 8.sp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF6366F1))
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    .background(Color(0xFF242838))
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
                             )
                         }
                     }
 
-                    // 收起态悬浮球预览
+                    // 收起态悬浮球预览：与启动图标 / 小窗头部同一品牌标识
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -255,17 +264,17 @@ fun OverlayCustomizeScreen(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.Default.AutoAwesome,
+                        Image(
+                            painter = painterResource(R.drawable.ic_notification),
                             contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            colorFilter = ColorFilter.tint(Color.White),
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
             Text(
-                "预览：收起时是屏幕边缘的半透明小球，点开是迷你工作台。实际位置和大小会按这里的设置显示，可拖动并自动记忆。",
+                "预览：收起时是屏幕边缘的半透明悬浮球，点开是迷你工作台；展开后悬浮球自动隐藏，避免和窗口抢位置。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -295,8 +304,8 @@ fun OverlayCustomizeScreen(
                             Text(
                                 when {
                                     overlayEnabled && overlayGranted -> "已开启：在其他应用上层显示悬浮球与迷你工作台"
-                                    overlayEnabled && !overlayGranted -> "缺少悬浮窗权限，点击下方去授权"
-                                    else -> "不离开当前应用，悬浮窗直接问；通知栏随时唤起，看完即走。"
+                                    overlayEnabled && !overlayGranted -> "缺少悬浮球所需权限，点击下方去授权"
+                                    else -> "不离开当前应用，点悬浮球直接问；可拖动、贴边隐藏。"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (overlayEnabled && !overlayGranted)
@@ -347,7 +356,7 @@ fun OverlayCustomizeScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("去系统设置为 CellClaw 开启悬浮窗权限")
+                            Text("去系统设置为 CellClaw 开启「显示在其他应用的上层」")
                         }
                     }
                 }
@@ -371,7 +380,7 @@ fun OverlayCustomizeScreen(
             SettingSliderCard(
                 title = "小窗宽度",
                 valueLabel = "$panelWidthDp dp",
-                description = "展开后的迷你工作台宽度；也可以直接在悬浮窗右下角拖动调整。"
+                description = "展开后的迷你工作台宽度；也可以直接在小窗右下角拖拽调整。"
             ) {
                 Slider(
                     value = panelWidthDp.toFloat(),
@@ -421,7 +430,7 @@ fun OverlayCustomizeScreen(
                 Text("重置悬浮球与小窗位置")
             }
             Text(
-                "直接拖悬浮球可移动；展开小窗后可拖顶栏移动、拖右下角调整大小，位置与大小都会记住。",
+                "直接拖悬浮球可移动；展开小窗后可拖顶栏移动、拖右下角隐形势能调整宽度，位置与大小都会记住。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

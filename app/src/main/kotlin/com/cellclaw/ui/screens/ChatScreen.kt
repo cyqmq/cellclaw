@@ -60,8 +60,10 @@ import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.approval.ApprovalResult
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.screen.ScreenContextReader
-import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
+import com.cellclaw.skills.Skill
+import com.cellclaw.skills.SkillRisk
+import com.cellclaw.skills.skillExamplePrompt
 import com.cellclaw.ui.components.ModelAvatar
 import com.cellclaw.ui.viewmodel.ChatViewModel
 import kotlinx.coroutines.Dispatchers
@@ -72,10 +74,10 @@ import kotlinx.coroutines.withContext
 /**
  * 聊天主页 —— 极简骨架 + 全场景入口。
  * - 顶栏：仅标题与操作入口；新对话 / 历史 / 技能（魔法棒）/ 设置
- * - 空态：一句随全场景状态变化的轻提示，不放技能卡片墙或能力胶囊
+ * - 空态：一句随悬浮球状态变化的轻提示，不放技能卡片墙或能力胶囊
  * - 输入区：当前模型胶囊（唯一模型入口，点击快速切换）+ 模型状态 + 高对比输入框
  * - 工具栏只保留输入相关动作：语音 / 识屏 / + / 发送
- * - “+” 收纳文件、图片、技能、工具与全场景开关（悬浮窗 / 通知栏入口）
+ * - “+” 只收纳高频对话动作：文件、图片、技能快捷触发；工具权限、悬浮球与通知栏统一在设置页
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,7 +103,7 @@ fun ChatScreen(
     val thinkingText by viewModel.thinkingText.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
     val voiceEnabled by viewModel.voiceEnabled.collectAsState()
-    val notificationPinned by viewModel.notificationPinned.collectAsState()
+    val enabledSkills by viewModel.enabledSkills.collectAsState()
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
 
     val listState = rememberLazyListState()
@@ -112,7 +114,6 @@ fun ChatScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     var showVoiceDisabledDialog by remember { mutableStateOf(false) }
     var showMicPermissionDialog by remember { mutableStateOf(false) }
-    var showNotificationDeniedDialog by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
     var overlayPermissionPending by rememberSaveable { mutableStateOf(false) }
 
@@ -122,26 +123,12 @@ fun ChatScreen(
     var readingScreen by remember { mutableStateOf(false) }
     var screenDialogMessage by remember { mutableStateOf<String?>(null) }
     var showPlusSheet by remember { mutableStateOf(false) }
+    var showPlusSkills by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
-    var toolsExpanded by remember { mutableStateOf(false) }
 
     var accessibilityConnected by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var overlayRunning by remember { mutableStateOf(OverlayService.isRunning) }
-
-    fun refreshServiceNotification() {
-        if (!CellClawService.isRunning) return
-        context.startService(
-            Intent(context, CellClawService::class.java).apply {
-                action = CellClawService.ACTION_REFRESH
-            }
-        )
-    }
-
-    fun applyNotificationPinned(enabled: Boolean) {
-        viewModel.setNotificationPinned(enabled)
-        refreshServiceNotification()
-    }
 
     fun startOverlayFromUi() {
         if (!Settings.canDrawOverlays(context)) {
@@ -211,7 +198,7 @@ fun ChatScreen(
         }
     }
 
-    // 全场景状态轮询（无障碍 / 悬浮窗）
+    // 全场景状态轮询（无障碍 / 悬浮球）
     LaunchedEffect(Unit) {
         val am = context.getSystemService(AccessibilityManager::class.java)
         while (true) {
@@ -231,27 +218,6 @@ fun ChatScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) viewModel.startVoiceInput() else showMicPermissionDialog = true
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) applyNotificationPinned(true) else showNotificationDeniedDialog = true
-    }
-
-    fun toggleNotificationPinned() {
-        if (notificationPinned) {
-            applyNotificationPinned(false)
-            return
-        }
-        val needPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (needPermission) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            applyNotificationPinned(true)
-        }
     }
 
     fun readScreenForContext() {
@@ -350,6 +316,8 @@ fun ChatScreen(
 
     val isAgentRunning = agentState != "idle"
     val overlayActive = overlayEnabled && overlayGranted && overlayRunning
+    val hasPayload = inputText.isNotBlank() || pendingScreenContext != null ||
+        pendingFile != null || pendingImage != null
 
     Scaffold(
         topBar = {
@@ -433,8 +401,8 @@ fun ChatScreen(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                if (overlayEnabled && !overlayGranted) "悬浮窗未授权｜去授权"
-                                else "悬浮窗未开启｜去开启",
+                                if (overlayEnabled && !overlayGranted) "悬浮球未授权｜去授权"
+                                else "悬浮球未开启｜去开启",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -737,7 +705,7 @@ fun ChatScreen(
                                 placeholder = {
                                     Text(
                                         when {
-                                            isAgentRunning -> "输入指令…"
+                                            isAgentRunning -> "正在回复，可点停止后再发送…"
                                             overlayActive -> "发消息，或在任意应用点悬浮球唤起我…"
                                             else -> "发消息，问 CellClaw 任何问题…"
                                         },
@@ -794,32 +762,37 @@ fun ChatScreen(
                                     contentDescription = "识屏：读取当前屏幕文字作为资料",
                                     onClick = { readScreenForContext() }
                                 )
-                                // 悬浮窗 / 通知栏属于系统级入口，统一收进 “+ → 全场景”，输入框只保留输入相关动作
+                                // 悬浮球 / 通知栏属于系统级入口，统一收进设置；输入框只保留输入相关动作
                                 Spacer(Modifier.weight(1f))
                                 IconButton(
-                                    onClick = { showPlusSheet = true },
+                                    onClick = {
+                                        showPlusSkills = false
+                                        showPlusSheet = true
+                                    },
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Add,
-                                        contentDescription = "更多：文件、图片、技能、工具、全场景",
+                                        contentDescription = "添加到对话：文件、图片、技能",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Spacer(Modifier.width(2.dp))
                                 FilledIconButton(
                                     onClick = { submitInput() },
-                                    enabled = inputText.isNotBlank() || pendingScreenContext != null ||
-                                        pendingFile != null || pendingImage != null,
+                                    enabled = hasPayload && !isAgentRunning,
                                     modifier = Modifier.size(40.dp),
                                     colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
-                                        disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                        disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                     )
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = if (isAgentRunning) "正在回复，暂不可发送" else "发送"
+                                    )
                                 }
                             }
                         }
@@ -876,33 +849,14 @@ fun ChatScreen(
         )
     }
 
-    if (showNotificationDeniedDialog) {
-        AlertDialog(
-            onDismissRequest = { showNotificationDeniedDialog = false },
-            title = { Text("需要通知权限") },
-            text = { Text("通知栏常驻提问需要在通知栏显示常驻通知。请在系统设置里允许 CellClaw 发送通知后重试。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showNotificationDeniedDialog = false
-                        openNotificationSettings(context)
-                    }
-                ) { Text("去设置") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNotificationDeniedDialog = false }) { Text("取消") }
-            }
-        )
-    }
-
     if (showOverlayPermissionDialog) {
         AlertDialog(
             onDismissRequest = {
                 showOverlayPermissionDialog = false
                 overlayPermissionPending = false
             },
-            title = { Text("开启悬浮球需要悬浮窗权限") },
-            text = { Text("不离开当前应用，悬浮窗直接问；通知栏随时唤起，看完即走。\n\n请在系统设置里允许「显示在其他应用的上层」，返回 CellClaw 后会自动开启悬浮球。") },
+            title = { Text("开启悬浮球需要系统授权") },
+            text = { Text("不离开当前应用，点悬浮球就能直接问。\n\n请在系统设置里允许「显示在其他应用的上层」，返回 CellClaw 后会自动开启悬浮球。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1020,7 +974,7 @@ fun ChatScreen(
         )
     }
 
-    // “+” 面板：文件 / 图片 / 技能 / 工具 / 全场景
+    // “+” 面板：只放高频对话动作（文件 / 图片 / 技能快捷触发），工具权限与悬浮球在设置页
     if (showPlusSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -1032,152 +986,107 @@ fun ChatScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showPlusSkills) {
+                        IconButton(
+                            onClick = { showPlusSkills = false },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ArrowBack,
+                                contentDescription = "返回",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        if (showPlusSkills) "选择技能" else "添加到对话",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Text(
-                    "添加",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "把资料交给 AI，或打开更多入口",
+                    if (showPlusSkills) "点一下立即发送示例指令；高风险技能会先确认"
+                    else "把资料或技能带进当前对话",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(4.dp))
 
-                SheetActionRow(
-                    icon = Icons.Default.AttachFile,
-                    title = "文件",
-                    subtitle = "选择文本文件，把内容作为资料附在问题后",
-                    onClick = {
-                        showPlusSheet = false
-                        filePicker.launch(arrayOf("text/*", "application/json", "application/xml"))
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Default.Image,
-                    title = "图片",
-                    subtitle = "选一张图片让支持视觉的模型查看（≤ 4MB）",
-                    onClick = {
-                        showPlusSheet = false
-                        imagePicker.launch("image/*")
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "技能",
-                    subtitle = "查看、启用、编辑或新建技能",
-                    onClick = {
-                        showPlusSheet = false
-                        onNavigateToSkills()
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Default.Build,
-                    title = "工具",
-                    subtitle = "模型能调用的设备能力；高危操作会先征求同意",
-                    onClick = { toolsExpanded = !toolsExpanded }
-                )
-
-                if (toolsExpanded) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
+                if (!showPlusSkills) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 240.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            for ((category, tools) in ToolCatalog.all.groupBy { it.category }) {
-                                Text(
-                                    category.displayName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-                                )
-                                for (tool in tools) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                tool.title,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            Text(
-                                                tool.description,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Spacer(Modifier.width(6.dp))
-                                        RiskTag(tool.risk)
-                                    }
-                                }
+                        QuickAddTile(
+                            icon = Icons.Default.AttachFile,
+                            label = "文件",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showPlusSheet = false
+                                filePicker.launch(arrayOf("text/*", "application/json", "application/xml"))
                             }
-                            TextButton(
+                        )
+                        QuickAddTile(
+                            icon = Icons.Default.Image,
+                            label = "图片",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showPlusSheet = false
+                                imagePicker.launch("image/*")
+                            }
+                        )
+                        QuickAddTile(
+                            icon = Icons.Default.AutoAwesome,
+                            label = "技能",
+                            modifier = Modifier.weight(1f),
+                            onClick = { showPlusSkills = true }
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "文件按文本附在问题后；图片需支持视觉的模型，单张 ≤ 4MB。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    if (enabledSkills.isEmpty()) {
+                        Text(
+                            "还没有启用的技能。去技能页开启，或新建一个技能。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                        TextButton(
+                            onClick = {
+                                showPlusSheet = false
+                                onNavigateToSkills()
+                            },
+                            contentPadding = PaddingValues(horizontal = 0.dp)
+                        ) { Text("去技能页") }
+                    } else {
+                        for (skill in enabledSkills) {
+                            SkillQuickRow(
+                                skill = skill,
                                 onClick = {
                                     showPlusSheet = false
-                                    onNavigateToApprovals()
-                                },
-                                contentPadding = PaddingValues(horizontal = 0.dp)
-                            ) { Text("查看审批策略与权限") }
+                                    viewModel.requestSend(skillExamplePrompt(skill))
+                                }
+                            )
                         }
+                        HorizontalDivider(Modifier.padding(top = 6.dp))
+                        TextButton(
+                            onClick = {
+                                showPlusSheet = false
+                                onNavigateToSkills()
+                            },
+                            contentPadding = PaddingValues(horizontal = 0.dp)
+                        ) { Text("管理技能") }
                     }
                 }
-
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Text(
-                    "全场景",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                SheetActionRow(
-                    icon = Icons.Default.PictureInPictureAlt,
-                    title = if (overlayActive) "展开悬浮窗" else "开启悬浮球",
-                    subtitle = if (overlayActive) "在当前应用上层打开迷你工作台"
-                    else "不离开当前应用，悬浮窗直接问；可拖动、贴边隐藏",
-                    onClick = {
-                        showPlusSheet = false
-                        if (overlayActive) {
-                            OverlayService.showPanel(context)
-                        } else {
-                            startOverlayFromUi()
-                        }
-                    }
-                )
-                if (overlayEnabled) {
-                    SheetActionRow(
-                        icon = Icons.Default.Close,
-                        title = "关闭悬浮球",
-                        subtitle = "收起悬浮球，不再显示在其他应用上层",
-                        onClick = {
-                            showPlusSheet = false
-                            viewModel.setOverlayEnabled(false)
-                            context.stopService(Intent(context, OverlayService::class.java))
-                        }
-                    )
-                }
-                SheetActionRow(
-                    icon = Icons.Default.NotificationsActive,
-                    title = if (notificationPinned) "关闭通知栏快捷入口" else "开启通知栏快捷入口",
-                    subtitle = if (notificationPinned) "通知栏不再显示提问入口"
-                    else "在常驻通知里直接输入问题并查看回复（需通知权限）",
-                    onClick = {
-                        showPlusSheet = false
-                        toggleNotificationPinned()
-                    }
-                )
             }
         }
     }
@@ -1437,19 +1346,91 @@ private fun SheetActionRow(
 }
 
 @Composable
-private fun RiskTag(risk: ToolRisk) {
-    val (bg, fg) = when (risk) {
-        ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        ToolRisk.LOW -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
+private fun QuickAddTile(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 13.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(21.dp)
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
-    Surface(shape = RoundedCornerShape(50), color = bg) {
-        Text(
-            risk.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+}
+
+@Composable
+private fun SkillQuickRow(
+    skill: Skill,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Default.AutoAwesome,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                skill.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                skill.description.ifBlank { "点击发送示例指令" },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (skill.risk == SkillRisk.HIGH) {
+            Spacer(Modifier.width(6.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(50)
+            ) {
+                Text(
+                    "需确认",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
     }
 }
 
@@ -1663,19 +1644,6 @@ private fun queryDisplayName(context: Context, uri: Uri): String? {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
-}
-
-private fun openNotificationSettings(context: Context) {
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-    } else {
-        Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:${context.packageName}")
-        )
-    }
-    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 private fun openAccessibilitySettings(context: Context) {

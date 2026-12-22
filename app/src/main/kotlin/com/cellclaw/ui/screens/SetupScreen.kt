@@ -48,7 +48,7 @@ import com.cellclaw.ui.viewmodel.SetupViewModel
  * 首次引导：
  * 1) 连接模型（紧凑选择服务商 + API 密钥，不再铺满厂商列表）
  * 2) 选择使用方式（仅应用内使用 / 全场景助手推荐）并按需授权；
- *    全场景助手在悬浮窗授权后立刻拉起悬浮球与迷你工作台，展示 3 步可关闭演示
+ *    全场景助手在悬浮球授权后立刻拉起悬浮球与迷你工作台，展示 3 步可关闭演示
  * 3) 演示完成（或随时关闭）进入主界面
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -437,7 +437,7 @@ private fun ModeStep(
     ModeCard(
         selected = selectedMode == "inapp",
         title = "仅应用内使用",
-        subtitle = "只做基础聊天：打开 CellClaw 就能用。不申请悬浮窗、无障碍和通知读取权限。",
+        subtitle = "只做基础聊天：打开 CellClaw 就能用。不申请显示在其他应用上层、无障碍和通知读取权限。",
         onClick = { onSelectMode("inapp") }
     )
 
@@ -446,7 +446,7 @@ private fun ModeStep(
         selected = selectedMode == "full",
         title = "全场景助手",
         badge = "推荐",
-        subtitle = "不离开当前应用，悬浮窗直接问；通知栏随时唤起，看完即走。\n只需要先开启悬浮窗；识屏与通知读取可按需开启。",
+        subtitle = "不离开当前应用，点悬浮球直接问；通知栏随时唤起，看完即走。\n只需要先授权悬浮球（显示在其他应用上层）；识屏与通知读取可按需开启。",
         onClick = { onSelectMode("full") }
     )
 
@@ -465,8 +465,8 @@ private fun ModeStep(
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
                 PermissionLine(
-                    title = "悬浮窗（必需）",
-                    description = "在任意应用上层显示悬浮球和小窗",
+                    title = "悬浮球（必需）",
+                    description = "在任意应用上层显示悬浮球，点开就是迷你工作台",
                     granted = overlayGranted,
                     actionLabel = "去授权",
                     onClick = onOpenOverlaySettings
@@ -512,7 +512,7 @@ private fun ModeStep(
                 onClick = onStartFull,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (overlayGranted) "启动悬浮球并看演示" else "授权悬浮窗后继续")
+                Text(if (overlayGranted) "启动悬浮球并看演示" else "授权悬浮球权限后继续")
             }
             if (!overlayGranted) {
                 TextButton(
@@ -521,7 +521,7 @@ private fun ModeStep(
                 ) { Text("先不授权，用「仅应用内使用」进入") }
             }
             Text(
-                "授权悬浮窗后会自动回到这里并立刻弹出悬浮球，用 3 步演示告诉你怎么用。",
+                "授权后会自动回到这里并立刻弹出悬浮球，用 3 步演示告诉你怎么用。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -682,7 +682,7 @@ private fun OverlayDemoStep(
     DemoStepCard(
         number = "1",
         title = "点悬浮球，直接问",
-        description = "展开迷你工作台：当前模型、语音和文字输入都在这里，不用切回 CellClaw。"
+        description = "展开迷你工作台：对话气泡、语音和文字输入都在这里，不用切回 CellClaw。"
     )
     DemoStepCard(
         number = "2",
@@ -704,7 +704,7 @@ private fun OverlayDemoStep(
     }
 
     Text(
-        "悬浮球可以拖动、贴边隐藏；位置、透明度、大小和默认形态都能在「设置 → 悬浮窗外观」里预览调整。",
+        "悬浮球可以拖动、贴边隐藏；位置、透明度、大小和默认形态都能在「设置 → 悬浮球外观」里预览调整。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

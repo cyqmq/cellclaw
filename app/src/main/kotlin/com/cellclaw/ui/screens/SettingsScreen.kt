@@ -249,7 +249,7 @@ fun SettingsScreen(
                     },
                     subtitle = "半透明悬浮球 + 迷你工作台，不离开当前应用直接问",
                     showError = overlayEnabled && !overlayGranted,
-                    errorText = "需要悬浮窗权限，点击这里去授权。"
+                    errorText = "需要「显示在其他应用上层」权限，点击这里去授权。"
                 )
                 OutlinedButton(
                     onClick = onOpenOverlayCustomize,
@@ -264,7 +264,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("自定义悬浮窗外观、大小与默认形态")
+                    Text("自定义悬浮球外观、大小与默认形态")
                 }
                 SettingSwitchRow(
                     label = "通知栏提问",

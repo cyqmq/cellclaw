@@ -58,7 +58,7 @@ class AppConfig @Inject constructor(
         get() = prefs.getString("onboarding_mode", "") ?: ""
         set(value) = prefs.edit().putString("onboarding_mode", value).apply()
 
-    /** 悬浮窗外观与交互偏好（在应用内可视化调整） */
+    /** 悬浮球外观与交互偏好（在应用内可视化调整） */
     var overlayOpacity: Float
         get() = prefs.getFloat("overlay_opacity", 0.94f)
         set(value) = prefs.edit().putFloat("overlay_opacity", value.coerceIn(0.55f, 1f)).apply()

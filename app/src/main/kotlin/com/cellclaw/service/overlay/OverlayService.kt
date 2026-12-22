@@ -3,7 +3,6 @@ package com.cellclaw.service.overlay
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -14,9 +13,10 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
-import android.util.Log
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -26,6 +26,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -43,7 +44,7 @@ import com.cellclaw.approval.ApprovalQueue
 import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.approval.ApprovalResult
 import com.cellclaw.config.AppConfig
-import com.cellclaw.model.ModelRepository
+import com.cellclaw.memory.ConversationStore
 import com.cellclaw.screen.ScreenContextReader
 import com.cellclaw.skills.Skill
 import com.cellclaw.skills.SkillRegistry
@@ -59,14 +60,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import kotlin.math.abs
 
 /**
  * 全场景悬浮球 + 迷你工作台。
- * - 收起态：半透明悬浮球，可拖动、贴边隐藏、记忆位置
- * - 展开态：当前模型、状态与中断、语音/文字输入、识屏提问、快捷技能、内联高危确认
- * - 支持拖拽调整大小；位置与外观从 AppConfig 读取，可在应用内可视化预览调整
+ * - 收起态：半透明悬浮球（统一品牌爪痕标识），可拖动、贴边隐藏、记忆位置
+ * - 展开态：隐藏悬浮球，只留小窗；带用户/AI 气泡区、内联审批/确认、紧凑输入栏与隐形势能拖拽角
+ * - 空态展示技能快捷；有对话后技能收进「技能」按钮，识屏降级为小动作按钮
+ * - 回答中发送键变为「停止」，空输入时禁用并置灰
+ * - 位置与外观从 AppConfig 读取，可在应用内可视化预览调整
  */
 @SuppressLint("ClickableViewAccessibility")
 @AndroidEntryPoint
@@ -75,11 +79,11 @@ class OverlayService : Service() {
     @Inject lateinit var agentLoop: AgentLoop
     @Inject lateinit var approvalQueue: ApprovalQueue
     @Inject lateinit var appConfig: AppConfig
-    @Inject lateinit var modelRepository: ModelRepository
     @Inject lateinit var skillRegistry: SkillRegistry
     @Inject lateinit var voiceManager: VoiceManager
     @Inject lateinit var screenContextReader: ScreenContextReader
     @Inject lateinit var visibilityController: OverlayVisibilityController
+    @Inject lateinit var conversationStore: ConversationStore
 
     private lateinit var windowManager: WindowManager
     private var serviceScope: CoroutineScope? = null
@@ -91,6 +95,7 @@ class OverlayService : Service() {
     private var panelView: LinearLayout? = null
     private lateinit var panelParams: WindowManager.LayoutParams
     private var panelVisible = false
+    private var currentImeBottom = 0
 
     private var backdropView: View? = null
 
@@ -99,12 +104,7 @@ class OverlayService : Service() {
     private var resultVisible = false
     private var resultDismissJob: Job? = null
 
-    private var dotView: View? = null
-    private var titleView: TextView? = null
     private var statusView: TextView? = null
-    private var stopBtn: TextView? = null
-    private var responseScroll: ScrollView? = null
-    private var responseView: TextView? = null
     private var approvalBox: LinearLayout? = null
     private var approvalTitle: TextView? = null
     private var approvalDesc: TextView? = null
@@ -112,17 +112,41 @@ class OverlayService : Service() {
     private var confirmBox: LinearLayout? = null
     private var confirmTitle: TextView? = null
     private var confirmMsg: TextView? = null
-    private var pendingConfirmSkill: Skill? = null
-    private var pendingPromptToRun: String? = null
+    private var confirmBtn: TextView? = null
+    private var pendingConfirmAction: (() -> Unit)? = null
+
+    private var quickScroll: HorizontalScrollView? = null
     private var quickRow: LinearLayout? = null
+    private var skillToggleBtn: TextView? = null
+    private var skillsExpanded = false
+
+    private var chatScroll: ScrollView? = null
+    private var chatContainer: LinearLayout? = null
+    private var emptyHint: TextView? = null
+    private var conversationLoadJob: Job? = null
+    private var streamingAssistantEntry: ChatEntry? = null
+    private val chatEntries = mutableListOf<ChatEntry>()
+
     private var askInput: EditText? = null
     private var micBtn: TextView? = null
+    private var sendBtn: TextView? = null
+
     private var screenBtn: TextView? = null
+    private var screenChip: TextView? = null
     private var pendingScreenContext: ScreenContextReader.ScreenContext? = null
-    private val latestResponse = StringBuilder()
+    private var screenConsentGiven = false
     private var readingScreen = false
+
+    private val latestResponse = StringBuilder()
     private var overlayHidden = false
     private var tempHideJob: Job? = null
+
+    private data class ChatEntry(
+        var role: String,
+        var text: String,
+        var view: TextView? = null,
+        var row: LinearLayout? = null
+    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -155,13 +179,12 @@ class OverlayService : Service() {
             ACTION_COLLAPSE -> hidePanel()
             ACTION_REFRESH_APPEARANCE -> {
                 applyAppearance()
-                titleView?.text = panelTitle()
                 repositionBubbleFromConfig()
                 if (panelVisible) {
                     panelParams.width = panelWidthPx()
+                    updateChatHeight()
                     keepPanelOnScreen()
                     panelView?.let { runCatching { windowManager.updateViewLayout(it, panelParams) } }
-                    updateResponseHeight()
                 }
             }
             null -> if (appConfig.overlayStartExpanded && !panelVisible) {
@@ -177,6 +200,7 @@ class OverlayService : Service() {
         isRunning = false
         tempHideJob?.cancel()
         resultDismissJob?.cancel()
+        conversationLoadJob?.cancel()
         serviceScope?.cancel()
         serviceScope = null
         removeViewSafely(bubbleView)
@@ -228,18 +252,8 @@ class OverlayService : Service() {
         return (appConfig.overlayPanelWidthDp * density).toInt().coerceIn(dp(240), minOf(dp(380), maxWidth))
     }
 
-    private fun panelTitle(): String {
-        val active = modelRepository.activeModel()
-        val modelShort = when {
-            active != null -> active.modelId.substringAfterLast('/').take(22)
-            appConfig.model.isNotBlank() -> appConfig.model.substringAfterLast('/').take(22)
-            else -> "未设置模型"
-        }
-        return "CellClaw · $modelShort"
-    }
-
     private fun panelStatus(state: AgentState): String = when (state) {
-        AgentState.IDLE -> "空闲 · 点球展开"
+        AgentState.IDLE -> "空闲 · 随时可问"
         AgentState.THINKING -> "思考中…"
         AgentState.EXECUTING_TOOLS -> "正在执行…"
         AgentState.WAITING_APPROVAL -> "等待你确认"
@@ -250,10 +264,19 @@ class OverlayService : Service() {
     private fun stateColor(state: AgentState): Int = when (state) {
         AgentState.IDLE -> Color.parseColor("#6366F1")
         AgentState.THINKING -> Color.parseColor("#3B82F6")
-        AgentState.EXECUTING_TOOLS -> Color.parseColor("#F59E0B")
-        AgentState.WAITING_APPROVAL -> Color.parseColor("#EF4444")
-        AgentState.PAUSED -> Color.parseColor("#64748B")
-        AgentState.ERROR -> Color.parseColor("#B91C1C")
+        AgentState.EXECUTING_TOOLS -> Color.parseColor("#8B5CF6")
+        AgentState.WAITING_APPROVAL -> Color.parseColor("#F59E0B")
+        AgentState.PAUSED -> Color.parseColor("#94A3B8")
+        AgentState.ERROR -> Color.parseColor("#EF4444")
+    }
+
+    private fun statusColor(state: AgentState): Int = when (state) {
+        AgentState.IDLE -> Color.parseColor("#A5B4FC")
+        AgentState.THINKING -> Color.parseColor("#93C5FD")
+        AgentState.EXECUTING_TOOLS -> Color.parseColor("#C4B5FD")
+        AgentState.WAITING_APPROVAL -> Color.parseColor("#FCD34D")
+        AgentState.PAUSED -> Color.parseColor("#CBD5E1")
+        AgentState.ERROR -> Color.parseColor("#FCA5A5")
     }
 
     private fun removeViewSafely(view: View?) {
@@ -273,7 +296,7 @@ class OverlayService : Service() {
             background = roundedBg(stateColor(AgentState.IDLE), 50f, 0.92f, Color.WHITE, 1f)
             setPadding(dp(11), dp(11), dp(11), dp(11))
             setColorFilter(Color.WHITE)
-            contentDescription = "CellClaw 悬浮球：点一下展开对话，拖动可移动"
+            contentDescription = "CellClaw 悬浮球：点一下展开迷你工作台，拖动可移动"
         }
 
         val savedX = appConfig.overlayX
@@ -355,6 +378,11 @@ class OverlayService : Service() {
         }
     }
 
+    private fun updateBubbleVisibility() {
+        val visible = !overlayHidden && !panelVisible
+        bubbleView?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
     // ── 收起时的结果卡片 ─────────────────────────────────────────────────
 
     private fun createResultCard() {
@@ -425,23 +453,22 @@ class OverlayService : Service() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(PANEL_COLOR, 18f, appConfig.overlayOpacity, Color.parseColor("#33FFFFFF"), 0.8f)
-            setPadding(dp(14), dp(10), dp(14), dp(8))
+            setPadding(dp(14), dp(10), dp(14), dp(6))
             elevation = dp(14).toFloat()
             isClickable = true
         }
 
-        // 顶栏：状态点 + 模型 + 状态 + 收起/关闭
+        // 顶栏：品牌标识 + 标题/状态 + 收起（为球）/ 关闭（停服务）
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(38)
         }
-        dotView = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#6366F1"))
-            }
+        val brandMark = ImageView(this).apply {
+            setImageResource(R.drawable.ic_notification)
+            setColorFilter(Color.parseColor("#C7D2FE"))
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            contentDescription = "CellClaw"
         }
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -449,8 +476,8 @@ class OverlayService : Service() {
                 marginStart = dp(8)
             }
         }
-        titleView = TextView(this).apply {
-            text = panelTitle()
+        val title = TextView(this).apply {
+            text = "CellClaw"
             setTextColor(Color.WHITE)
             textSize = 13f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -458,57 +485,57 @@ class OverlayService : Service() {
             ellipsize = TextUtils.TruncateAt.END
         }
         statusView = TextView(this).apply {
-            text = "空闲 · 点球展开"
+            text = "空闲 · 随时可问"
             setTextColor(Color.parseColor("#A5B4FC"))
             textSize = 10.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        titleCol.addView(titleView)
+        titleCol.addView(title)
         titleCol.addView(statusView)
-        stopBtn = headerButton("■", "中断执行") {
-            if (agentLoop.state.value != AgentState.IDLE) agentLoop.stop()
-        }.apply {
-            visibility = View.GONE
-            setTextColor(Color.parseColor("#FCA5A5"))
-        }
-        val collapseBtn = headerButton("—", "收起悬浮窗") { hidePanel() }
-        val closeBtn = headerButton("✕", "关闭悬浮球") { closeOverlay() }
-        header.addView(dotView)
+
+        val collapseBtn = headerButton("—", "收起为悬浮球") { hidePanel() }
+        val closeBtn = headerButton("×", "关闭悬浮球") { closeOverlay() }
+        header.addView(brandMark)
         header.addView(titleCol)
-        header.addView(stopBtn)
         header.addView(collapseBtn)
         header.addView(closeBtn)
-
-        val headerBottom = dp(8)
-        header.setPadding(0, 0, 0, 0)
         panel.addView(header, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = headerBottom })
+        ).apply { bottomMargin = dp(4) })
 
-        // 回复 / 状态区
-        responseScroll = ScrollView(this).apply {
+        // 对话气泡区（内部滚动，有可见滚动条）
+        chatScroll = ScrollView(this).apply {
             visibility = View.GONE
-            isVerticalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = true
+            setScrollbarFadingEnabled(false)
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(0)
             )
         }
-        responseView = TextView(this).apply {
-            setTextColor(Color.parseColor("#E5E7EB"))
-            textSize = 13f
-            setLineSpacing(dp(2).toFloat(), 1f)
+        chatContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        responseScroll!!.addView(
-            responseView,
-            android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+        chatScroll!!.addView(
+            chatContainer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        panel.addView(responseScroll)
+        panel.addView(chatScroll)
+
+        emptyHint = TextView(this).apply {
+            text = "直接输入问题，或点下面的技能开始。"
+            setTextColor(Color.parseColor("#A5B4FC"))
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(12), dp(4), dp(6))
+        }
+        panel.addView(emptyHint)
 
         // 内联待审批
         approvalBox = LinearLayout(this).apply {
@@ -529,6 +556,8 @@ class OverlayService : Service() {
         approvalDesc = TextView(this).apply {
             setTextColor(Color.parseColor("#FCA5A5"))
             textSize = 11.5f
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, dp(8))
         }
         val approvalButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -545,7 +574,7 @@ class OverlayService : Service() {
         approvalBox!!.addView(approvalButtons)
         panel.addView(approvalBox)
 
-        // 高风险技能二次确认
+        // 高危技能二次确认 / 识屏授权说明（共用确认卡片）
         confirmBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -564,127 +593,160 @@ class OverlayService : Service() {
         confirmMsg = TextView(this).apply {
             setTextColor(Color.parseColor("#FCA5A5"))
             textSize = 11.5f
+            maxLines = 6
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, dp(8))
         }
         val confirmButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cancelSkillBtn = pillButton("取消", Color.parseColor("#374151"), Color.WHITE) {
-            hideSkillConfirm()
+        val cancelBtn = pillButton("取消", Color.parseColor("#374151"), Color.WHITE) {
+            hideConfirm()
         }
-        val runSkillBtn = pillButton("继续运行", Color.parseColor("#DC2626"), Color.WHITE) {
-            val prompt = pendingPromptToRun
-            hideSkillConfirm()
-            if (prompt != null) {
-                clearInputAndScreenState()
-                sendPromptNow(prompt)
-            }
+        confirmBtn = pillButton("继续", Color.parseColor("#DC2626"), Color.WHITE) {
+            val action = pendingConfirmAction
+            hideConfirm()
+            action?.invoke()
         }
-        confirmButtons.addView(cancelSkillBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
-        confirmButtons.addView(runSkillBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        confirmButtons.addView(cancelBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        confirmButtons.addView(confirmBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
         confirmBox!!.addView(confirmTitle)
         confirmBox!!.addView(confirmMsg)
         confirmBox!!.addView(confirmButtons)
         panel.addView(confirmBox)
 
-        // 快捷技能
-        val quickScroll = HorizontalScrollView(this).apply {
+        // 快捷技能（空态默认展示；有对话后收进「技能」按钮）
+        quickScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { topMargin = dp(6) }
         }
-        quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        quickScroll.addView(quickRow)
+        quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickScroll!!.addView(quickRow)
         panel.addView(quickScroll)
 
-        // 识屏提问
-        screenBtn = TextView(this).apply {
-            text = "识屏提问 · 读取当前屏幕"
-            textSize = 12.5f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#C7D2FE"))
-            background = roundedBg(Color.parseColor("#262A44"), 12f, 0.95f, Color.parseColor("#4F46E5"), 1f)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+        // 紧凑动作条：技能折叠按钮 + 识屏小按钮 + 已读屏幕附件胶囊
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
-            setOnClickListener { readScreenForQuestion() }
         }
-        panel.addView(screenBtn)
+        skillToggleBtn = actionChip("✦ 技能", "展开或收起快捷技能") { toggleSkillsStrip() }
+        screenBtn = actionChip("识屏", "识屏：读取当前屏幕文字作为资料") { onScreenButtonClick() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+        }
+        screenChip = TextView(this).apply {
+            visibility = View.GONE
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(Color.parseColor("#E0E7FF"))
+            background = roundedBg(Color.parseColor("#312E81"), 50f, 0.95f, Color.parseColor("#6366F1"), 1f)
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener {
+                pendingScreenContext = null
+                updateScreenAttachmentUi()
+                askInput?.hint = "输入消息…"
+            }
+        }
+        actionRow.addView(skillToggleBtn)
+        actionRow.addView(screenBtn)
+        actionRow.addView(screenChip)
+        panel.addView(actionRow)
 
-        // 输入栏
+        // 输入栏：输入框 / 语音 / 发送（回答中为停止），高度与圆角统一
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { topMargin = dp(6) }
         }
         askInput = EditText(this).apply {
             hint = "输入消息…"
             setHintTextColor(Color.parseColor("#8B93A7"))
             setTextColor(Color.WHITE)
             textSize = 14f
-            background = roundedBg(Color.parseColor("#2A2A3E"), 21f, 1f, Color.parseColor("#4B5563"), 1f)
+            background = roundedBg(Color.parseColor("#2A2A3E"), 22f, 1f, Color.parseColor("#4B5563"), 1f)
             setPadding(dp(13), dp(9), dp(13), dp(9))
-            minHeight = dp(42)
+            minHeight = dp(44)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { v, actionId, _ ->
+            setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_GO) {
-                    submitAsk()
+                    onSendButtonClick()
                     true
                 } else false
             }
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) panelView?.postDelayed({ keepPanelOnScreen() }, 250)
             }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    updateSendState()
+                }
+            })
         }
         inputRow.addView(askInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        micBtn = pillButton("语音", Color.parseColor("#2A2A3E"), Color.parseColor("#C7D2FE")) {
+        micBtn = pillButton("语音", Color.parseColor("#2A2A3E"), Color.parseColor("#E0E7FF")) {
             toggleVoice()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(42)
+                dp(44)
             ).apply { marginStart = dp(6) }
             gravity = Gravity.CENTER
+            background = roundedBg(Color.parseColor("#2A2A3E"), 22f, 0.95f, Color.parseColor("#4B5563"), 1f)
             contentDescription = "语音输入"
         }
         inputRow.addView(micBtn)
 
-        val sendBtn = pillButton("发送", Color.parseColor("#6366F1"), Color.WHITE) {
-            submitAsk()
+        sendBtn = pillButton("发送", Color.parseColor("#6366F1"), Color.WHITE) {
+            onSendButtonClick()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(42)
+                dp(44)
             ).apply { marginStart = dp(6) }
             gravity = Gravity.CENTER
+            minWidth = dp(56)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         inputRow.addView(sendBtn)
         panel.addView(inputRow)
 
-        // 右下角拖拽调整大小
-        val resizeHandle = TextView(this).apply {
-            text = "⌟ 拖拽调整大小"
-            textSize = 9.5f
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setTextColor(Color.parseColor("#7C86A2"))
-            setPadding(dp(6), dp(6), 0, 0)
+        // 右下角隐形拖拽热区，替代开发者提示文字
+        val resizeBar = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(18)
             )
+        }
+        val resizeHotspot = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(40), dp(18), Gravity.END or Gravity.BOTTOM)
+            contentDescription = "拖拽调整工作台宽度"
+            isClickable = true
         }
         var resizeStartX = 0f
         var resizeStartWidth = 0
-        resizeHandle.setOnTouchListener { _, event ->
+        resizeHotspot.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     resizeStartX = event.rawX
@@ -693,24 +755,26 @@ class OverlayService : Service() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val maxWidth = (screenW() - dp(16)).coerceAtLeast(dp(240))
+                    val minWidth = dp(240)
                     val newWidth = (resizeStartWidth + (event.rawX - resizeStartX).toInt())
-                        .coerceIn(dp(240), minOf(dp(380), maxWidth))
+                        .coerceIn(minWidth, minOf(dp(380), maxWidth))
                     panelParams.width = newWidth
                     panelParams.x = panelParams.x.coerceIn(0, (screenW() - newWidth).coerceAtLeast(0))
                     runCatching { windowManager.updateViewLayout(panel, panelParams) }
-                    // 让回复区高度跟随新宽度
-                    responseView?.let { updateResponseHeight() }
+                    updateChatHeight()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     appConfig.overlayPanelWidthDp = (panelParams.width / density).toInt()
                     persistPanelPosition()
+                    keepPanelOnScreen()
                     true
                 }
                 else -> false
             }
         }
-        panel.addView(resizeHandle)
+        resizeBar.addView(resizeHotspot)
+        panel.addView(resizeBar)
 
         // 拖动顶栏移动面板
         var dragStartX = 0f
@@ -733,14 +797,20 @@ class OverlayService : Service() {
                     val dy = event.rawY - dragStartY
                     if (abs(dx) > 6f || abs(dy) > 6f) dragging = true
                     if (dragging) {
-                        panelParams.x = (panelStartX + dx.toInt()).coerceIn(0, (screenW() - panelParams.width).coerceAtLeast(0))
-                        panelParams.y = (panelStartY + dy.toInt()).coerceIn(0, (screenH() - dp(80)).coerceAtLeast(0))
+                        val maxX = (screenW() - panelParams.width).coerceAtLeast(0)
+                        panelParams.x = (panelStartX + dx.toInt()).coerceIn(0, maxX)
+                        val panelHeight = panelView?.height?.takeIf { it > 0 } ?: dp(360)
+                        val maxY = (screenH() - panelHeight - dp(12)).coerceAtLeast(0)
+                        panelParams.y = (panelStartY + dy.toInt()).coerceIn(0, maxY)
                         runCatching { windowManager.updateViewLayout(panel, panelParams) }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) persistPanelPosition()
+                    if (dragging) {
+                        keepPanelOnScreen()
+                        persistPanelPosition()
+                    }
                     true
                 }
                 else -> false
@@ -749,7 +819,9 @@ class OverlayService : Service() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             panel.setOnApplyWindowInsetsListener { _, insets ->
-                keepPanelOnScreen(insets.getInsets(WindowInsets.Type.ime()).bottom)
+                currentImeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                updateChatHeight()
+                keepPanelOnScreen(currentImeBottom)
                 insets
             }
         }
@@ -772,14 +844,17 @@ class OverlayService : Service() {
             setOnClickListener { hidePanel() }
         }
         panelView = panel
+        updateSendState()
+        updateScreenAttachmentUi()
     }
 
     private fun headerButton(text: String, description: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             this.text = text
-            textSize = 15f
+            textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#C7D2FE"))
+            includeFontPadding = false
             contentDescription = description
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
             setOnClickListener { onClick() }
@@ -795,12 +870,26 @@ class OverlayService : Service() {
         textSize = 12.5f
         gravity = Gravity.CENTER
         setTextColor(textColor)
-        background = roundedBg(bgColor, 11f, 0.95f, Color.parseColor("#33FFFFFF"), 0.8f)
+        background = roundedBg(bgColor, 22f, 0.95f, Color.parseColor("#33FFFFFF"), 0.8f)
         setPadding(dp(11), dp(7), dp(11), dp(7))
         isClickable = true
         isFocusable = true
         setOnClickListener { onClick() }
     }
+
+    private fun actionChip(text: String, description: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#C7D2FE"))
+            background = roundedBg(Color.parseColor("#2A2A3E"), 50f, 0.95f, Color.parseColor("#3F4661"), 1f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            contentDescription = description
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
 
     private fun showPanel() {
         if (panelVisible) return
@@ -830,8 +919,15 @@ class OverlayService : Service() {
         backdropView?.let { runCatching { windowManager.addView(it, bdParams) } }
         runCatching { windowManager.addView(panel, panelParams) }
         panelVisible = true
+        updateBubbleVisibility()
         updateHeader(agentLoop.state.value)
-        keepPanelOnScreen()
+        updateSendState()
+        refreshConversation()
+        panel.post {
+            updateChatHeight()
+            keepPanelOnScreen()
+            scrollChatToBottom()
+        }
     }
 
     private fun hidePanel() {
@@ -842,6 +938,8 @@ class OverlayService : Service() {
         removeViewSafely(panelView)
         removeViewSafely(backdropView)
         panelVisible = false
+        currentImeBottom = 0
+        updateBubbleVisibility()
     }
 
     private fun persistPanelPosition() {
@@ -861,10 +959,11 @@ class OverlayService : Service() {
         if (!panelVisible) return
         val maxX = (screenW() - panelParams.width).coerceAtLeast(0)
         panelParams.x = panelParams.x.coerceIn(0, maxX)
-        val panelHeight = panelView?.height?.takeIf { it > 0 } ?: dp(380)
+        val panelHeight = (panelView?.height?.takeIf { it > 0 } ?: dp(420))
+            .coerceAtMost((screenH() - dp(16)).coerceAtLeast(dp(160)))
         val bottomInset = maxOf(imeBottom, dp(12))
         val maxY = (screenH() - bottomInset - minOf(panelHeight, screenH() - dp(80))).coerceAtLeast(dp(8))
-        if (panelParams.y > maxY) {
+        if (panelParams.y > maxY || panelParams.y < 0) {
             panelParams.y = maxY
             panelView?.let { runCatching { windowManager.updateViewLayout(it, panelParams) } }
         }
@@ -884,109 +983,238 @@ class OverlayService : Service() {
         startActivity(intent)
     }
 
-    // ── 回复区与状态 ─────────────────────────────────────────────────────
+    // ── 对话气泡区 ────────────────────────────────────────────────────────
 
-    private fun setResponseText(text: String) {
-        val tv = responseView ?: return
-        val scroll = responseScroll ?: return
-        if (text.isBlank()) {
-            tv.text = ""
-            scroll.visibility = View.GONE
-            return
+    private fun refreshConversation() {
+        conversationLoadJob?.cancel()
+        conversationLoadJob = serviceScope?.launch {
+            val msgs = withContext(Dispatchers.IO) {
+                runCatching { conversationStore.getRecentMessages(24) }.getOrDefault(emptyList())
+            }
+            chatEntries.clear()
+            streamingAssistantEntry = null
+            for (m in msgs) {
+                if (m.role == "user" || m.role == "assistant") {
+                    chatEntries.add(ChatEntry(m.role, m.content))
+                }
+            }
+            rebuildChatViews()
         }
-        tv.text = text
-        scroll.visibility = View.VISIBLE
-        updateResponseHeight()
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun updateResponseHeight() {
-        val scroll = responseScroll ?: return
-        val tv = responseView ?: return
-        if (tv.text.isNullOrBlank()) return
-        val width = (panelParams.width - dp(28)).coerceAtLeast(dp(120))
-        tv.measure(
+    private fun rebuildChatViews() {
+        val container = chatContainer ?: return
+        container.removeAllViews()
+        for (entry in chatEntries) {
+            entry.view = null
+            entry.row = null
+            addEntryView(entry)
+        }
+        updateChatHeight()
+        refreshQuickSkillsVisibility()
+        scrollChatToBottom()
+    }
+
+    private fun addEntryView(entry: ChatEntry) {
+        val container = chatContainer ?: return
+        if (entry.row != null) return
+        val panelWidth = panelParams.width.takeIf { it > 0 } ?: panelWidthPx()
+        val bubbleMaxWidth = (panelWidth * 0.76f).toInt().coerceAtLeast(dp(140))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = when (entry.role) {
+                "user" -> Gravity.END
+                "notice" -> Gravity.CENTER_HORIZONTAL
+                else -> Gravity.START
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = if (entry.role == "notice") dp(4) else dp(6) }
+        }
+        val tv = TextView(this).apply {
+            text = entry.text
+            includeFontPadding = false
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        when (entry.role) {
+            "user" -> {
+                tv.setTextColor(Color.WHITE)
+                tv.textSize = 12.5f
+                tv.background = roundedBg(Color.parseColor("#4F46E5"), 14f, 0.96f)
+                tv.setPadding(dp(10), dp(7), dp(10), dp(7))
+                tv.maxWidth = bubbleMaxWidth
+                row.addView(tv)
+            }
+            "assistant" -> {
+                val mark = ImageView(this).apply {
+                    setImageResource(R.drawable.ic_notification)
+                    setColorFilter(Color.parseColor("#A5B4FC"))
+                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply {
+                        topMargin = dp(3)
+                        marginEnd = dp(5)
+                    }
+                    contentDescription = "CellClaw"
+                }
+                tv.setTextColor(Color.parseColor("#E5E7EB"))
+                tv.textSize = 12.5f
+                tv.background = roundedBg(Color.parseColor("#23283A"), 14f, 0.96f, Color.parseColor("#3A4160"), 0.8f)
+                tv.setPadding(dp(10), dp(7), dp(10), dp(7))
+                tv.maxWidth = bubbleMaxWidth
+                row.addView(mark)
+                row.addView(tv)
+            }
+            else -> {
+                tv.setTextColor(Color.parseColor("#94A3B8"))
+                tv.textSize = 11f
+                tv.setPadding(dp(4), dp(2), dp(4), dp(2))
+                row.addView(tv)
+            }
+        }
+        entry.view = tv
+        entry.row = row
+        container.addView(row)
+    }
+
+    private fun onUserMessage(text: String) {
+        streamingAssistantEntry = null
+        skillsExpanded = false
+        hideConfirm()
+        val last = chatEntries.lastOrNull()
+        if (last == null || last.role != "user" || last.text != text) {
+            val entry = ChatEntry("user", text)
+            chatEntries.add(entry)
+            addEntryView(entry)
+        }
+        refreshQuickSkillsVisibility()
+        updateChatHeight()
+        scrollChatToBottom()
+    }
+
+    private fun onAssistantText(chunk: String) {
+        val entry = streamingAssistantEntry
+        if (entry == null) {
+            val created = ChatEntry("assistant", chunk)
+            streamingAssistantEntry = created
+            chatEntries.add(created)
+            addEntryView(created)
+        } else {
+            entry.text += chunk
+            entry.view?.text = entry.text
+        }
+        updateChatHeight()
+        scrollChatToBottom()
+    }
+
+    private fun addSystemNotice(text: String) {
+        val entry = ChatEntry("notice", text)
+        chatEntries.add(entry)
+        addEntryView(entry)
+        updateChatHeight()
+        scrollChatToBottom()
+    }
+
+    private fun updateChatHeight() {
+        val scroll = chatScroll ?: return
+        val container = chatContainer ?: return
+        val hasEntries = chatEntries.isNotEmpty()
+        scroll.visibility = if (hasEntries) View.VISIBLE else View.GONE
+        emptyHint?.visibility = if (hasEntries) View.GONE else View.VISIBLE
+        if (!hasEntries) {
+            (scroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.height != 0) {
+                    lp.height = 0
+                    scroll.layoutParams = lp
+                }
+            }
+            return
+        }
+        val width = (panelParams.width - dp(28)).coerceAtLeast(dp(140))
+        container.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
-        val height = tv.measuredHeight.coerceIn(dp(24), dp(150))
-        scroll.layoutParams = scroll.layoutParams.apply { this.height = height }
-        scroll.requestLayout()
-    }
-
-    private fun updateHeader(state: AgentState) {
-        titleView?.text = panelTitle()
-        val status = statusView ?: return
-        if (!readingScreen) status.text = panelStatus(state)
-        stopBtn?.visibility = if (state == AgentState.IDLE) View.GONE else View.VISIBLE
-        val color = stateColor(state)
-        dotView?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(color)
+        val maxByScreen = (screenH() * 0.38f).toInt().coerceIn(dp(120), dp(260))
+        val maxByIme = (screenH() - currentImeBottom - dp(260)).coerceIn(dp(84), dp(260))
+        val maxHeight = minOf(maxByScreen, maxByIme).coerceAtLeast(dp(72))
+        val desired = container.measuredHeight.coerceIn(dp(28), maxHeight)
+        val lp = scroll.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (lp.height != desired) {
+            lp.height = desired
+            scroll.layoutParams = lp
+            scroll.post { keepPanelOnScreen(currentImeBottom) }
         }
-        (bubbleView?.background as? GradientDrawable)?.setColor(color)
     }
 
-    private val stopButton: TextView? get() = stopBtn
-
-    private fun updateApproval(requests: List<ApprovalRequest>) {
-        val box = approvalBox ?: return
-        val request = requests.firstOrNull()
-        if (request == null) {
-            currentApprovalId = null
-            box.visibility = View.GONE
-            return
-        }
-        val meta = ToolCatalog.meta(request.toolName)
-        currentApprovalId = request.id
-        approvalTitle?.text = "允许执行「${meta.title}」？"
-        approvalDesc?.text = buildString {
-            append(request.description)
-            val params = request.parameters.toString()
-            if (params.length > 2) {
-                append("\n参数：")
-                append(params.take(120))
-            }
-        }
-        box.visibility = View.VISIBLE
+    private fun scrollChatToBottom() {
+        chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun hideSkillConfirm() {
-        pendingConfirmSkill = null
-        pendingPromptToRun = null
-        confirmBox?.visibility = View.GONE
-    }
+    // ── 技能快捷入口 ──────────────────────────────────────────────────────
 
     private fun populateQuickSkills() {
         val row = quickRow ?: return
         row.removeAllViews()
         val enabled = skillRegistry.skills.value.filter { it.enabled }
+        if (enabled.isEmpty()) {
+            val hint = TextView(this).apply {
+                text = "还没有启用的技能，可在 App 的「技能」里开启或新建"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#8B93A7"))
+                setPadding(dp(2), dp(4), dp(2), dp(4))
+            }
+            row.addView(hint)
+            return
+        }
         val builtinOrder = listOf("daily_briefing", "quick_reply", "smart_reply")
         val ordered = enabled.sortedBy { skill ->
             val idx = builtinOrder.indexOf(skill.id)
             if (idx >= 0) idx else 10
         }.take(5)
         for (skill in ordered) {
+            val high = skill.risk == SkillRisk.HIGH
             val chip = TextView(this).apply {
-                text = skill.name
-                textSize = 12f
-                setTextColor(Color.parseColor("#E0E7FF"))
+                text = if (high) "${skill.name} · 需确认" else skill.name
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setTextColor(if (high) Color.parseColor("#FDE68A") else Color.parseColor("#E0E7FF"))
                 background = roundedBg(
-                    if (skill.risk == SkillRisk.HIGH) Color.parseColor("#3B1D24") else Color.parseColor("#2A2A3E"),
+                    if (high) Color.parseColor("#2B2418") else Color.parseColor("#24283B"),
                     50f,
                     0.95f,
-                    if (skill.risk == SkillRisk.HIGH) Color.parseColor("#EF4444") else Color.parseColor("#4F46E5"),
+                    if (high) Color.parseColor("#B45309") else Color.parseColor("#3F4661"),
                     1f
                 )
-                setPadding(dp(11), dp(6), dp(11), dp(6))
+                setPadding(dp(10), dp(5), dp(10), dp(5))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(6) }
+                contentDescription = if (high) {
+                    "运行${skill.name}技能，高风险，点击后会在窗口内再次确认"
+                } else {
+                    "运行${skill.name}技能"
+                }
                 setOnClickListener { runQuickSkill(skill) }
             }
             row.addView(chip)
         }
+    }
+
+    private fun toggleSkillsStrip() {
+        skillsExpanded = !skillsExpanded
+        refreshQuickSkillsVisibility()
+        updateChatHeight()
+    }
+
+    private fun refreshQuickSkillsVisibility() {
+        val hasConversation = chatEntries.any { it.role == "user" || it.role == "assistant" }
+        val show = !hasConversation || skillsExpanded
+        quickScroll?.visibility = if (show) View.VISIBLE else View.GONE
+        skillToggleBtn?.text = if (hasConversation) {
+            if (skillsExpanded) "× 技能" else "✦ 技能"
+        } else "✦ 技能"
     }
 
     private fun runQuickSkill(skill: Skill) {
@@ -995,7 +1223,47 @@ class OverlayService : Service() {
 
     // ── 输入、发送与确认 ─────────────────────────────────────────────────
 
+    private fun isAgentBusy(): Boolean = when (agentLoop.state.value) {
+        AgentState.THINKING, AgentState.EXECUTING_TOOLS, AgentState.WAITING_APPROVAL, AgentState.PAUSED -> true
+        else -> false
+    }
+
+    private fun onSendButtonClick() {
+        if (isAgentBusy()) {
+            agentLoop.stop()
+            return
+        }
+        submitAsk()
+    }
+
+    private fun updateSendState() {
+        val btn = sendBtn ?: return
+        val running = isAgentBusy()
+        if (running) {
+            btn.text = "停止"
+            btn.setTextColor(Color.WHITE)
+            btn.background = roundedBg(Color.parseColor("#7F1D1D"), 22f, 0.96f, Color.parseColor("#EF4444"), 1f)
+            btn.isEnabled = true
+            btn.contentDescription = "停止当前回复"
+            return
+        }
+        val hasPayload = !askInput?.text.isNullOrBlank() || pendingScreenContext != null
+        btn.text = "发送"
+        if (hasPayload) {
+            btn.setTextColor(Color.WHITE)
+            btn.background = roundedBg(Color.parseColor("#6366F1"), 22f, 0.96f)
+            btn.isEnabled = true
+            btn.contentDescription = "发送"
+        } else {
+            btn.setTextColor(Color.parseColor("#6B7280"))
+            btn.background = roundedBg(Color.parseColor("#242838"), 22f, 0.95f, Color.parseColor("#363B4F"), 1f)
+            btn.isEnabled = false
+            btn.contentDescription = "发送（尚未输入内容）"
+        }
+    }
+
     private fun submitAsk() {
+        if (isAgentBusy()) return
         val raw = askInput?.text?.toString()?.trim().orEmpty()
         val ctx = pendingScreenContext
         if (raw.isEmpty() && ctx == null) return
@@ -1012,11 +1280,8 @@ class OverlayService : Service() {
     private fun dispatchPrompt(prompt: String, clearInput: Boolean) {
         val skill = skillRegistry.findByTrigger(prompt)
         if (skill != null && skill.risk == SkillRisk.HIGH) {
-            pendingConfirmSkill = skill
-            pendingPromptToRun = prompt
             val tools = skill.riskTools.joinToString("、") { it.title }
-            confirmTitle?.text = "运行「${skill.name}」技能？"
-            confirmMsg?.text = buildString {
+            val detail = buildString {
                 append(skill.description.ifBlank { "此技能包含发送或修改类操作。" })
                 if (tools.isNotBlank()) {
                     append("\n会用到：")
@@ -1024,24 +1289,47 @@ class OverlayService : Service() {
                 }
                 append("\n运行前需二次确认；发送消息、截屏等操作仍会逐项询问。")
             }
-            confirmBox?.visibility = View.VISIBLE
+            showConfirm("运行「${skill.name}」技能？", detail, "仍要运行") {
+                clearInputAndScreenState()
+                sendPromptNow(prompt)
+            }
             return
         }
-        hideSkillConfirm()
+        hideConfirm()
         if (clearInput) clearInputAndScreenState()
         sendPromptNow(prompt)
     }
 
+    private fun showConfirm(titleText: String, message: String, positiveLabel: String, action: () -> Unit) {
+        pendingConfirmAction = action
+        confirmTitle?.text = titleText
+        confirmMsg?.text = message
+        confirmBtn?.text = positiveLabel
+        confirmBox?.visibility = View.VISIBLE
+        updateChatHeight()
+        scrollChatToBottom()
+        panelView?.post { keepPanelOnScreen(currentImeBottom) }
+    }
+
+    private fun hideConfirm() {
+        pendingConfirmAction = null
+        confirmBox?.visibility = View.GONE
+    }
+
     private fun clearInputAndScreenState() {
         askInput?.setText("")
-        pendingScreenContext = null
-        screenBtn?.text = "识屏提问 · 读取当前屏幕"
         askInput?.hint = "输入消息…"
+        pendingScreenContext = null
+        updateScreenAttachmentUi()
+        updateSendState()
     }
 
     private fun sendPromptNow(prompt: String) {
+        conversationLoadJob?.cancel()
+        streamingAssistantEntry = null
         latestResponse.setLength(0)
-        setResponseText("")
+        skillsExpanded = false
+        refreshQuickSkillsVisibility()
         updateApproval(emptyList())
         agentLoop.submitMessage(prompt)
     }
@@ -1054,11 +1342,11 @@ class OverlayService : Service() {
             return
         }
         if (!appConfig.voiceEnabled) {
-            setResponseText("语音输入未开启：请打开 CellClaw →「设置 → 设备能力」开启「语音输入」。")
+            addSystemNotice("语音输入未开启：请打开 CellClaw →「设置 → 设备能力」开启「语音输入」。")
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            setResponseText("需要麦克风权限：请打开 CellClaw 并在弹窗中允许使用麦克风。")
+            addSystemNotice("需要麦克风权限：请打开 CellClaw 并在弹窗中允许使用麦克风。")
             return
         }
         voiceManager.initialize()
@@ -1067,44 +1355,81 @@ class OverlayService : Service() {
 
     // ── 识屏提问 ─────────────────────────────────────────────────────────
 
+    private fun onScreenButtonClick() {
+        if (readingScreen) return
+        if (!screenConsentGiven) {
+            showConfirm(
+                titleText = "读取当前屏幕文字？",
+                message = "读取前会临时隐藏悬浮球和小窗，不会把 CellClaw 自己截进去；只读取当前应用的可见文字作为附件，是否发送由你决定。",
+                positiveLabel = "开始读取"
+            ) {
+                screenConsentGiven = true
+                readScreenForQuestion()
+            }
+            return
+        }
+        readScreenForQuestion()
+    }
+
     private fun readScreenForQuestion() {
         if (readingScreen) return
         readingScreen = true
-        statusView?.text = "正在读取屏幕…"
-        setResponseText("正在读取当前屏幕…")
+        statusView?.text = "正在读取屏幕（已隐藏悬浮球）…"
+        screenBtn?.text = "读取中"
         serviceScope?.launch {
             setOverlayContentVisible(false)
             delay(220)
             val result = screenContextReader.read()
             setOverlayContentVisible(true)
             readingScreen = false
+            screenBtn?.text = "识屏"
             result.onSuccess { ctx ->
                 if (ctx.packageName == packageName) {
                     pendingScreenContext = null
-                    screenBtn?.text = "识屏提问 · 读取当前屏幕"
+                    updateScreenAttachmentUi()
                     askInput?.hint = "输入消息…"
-                    setResponseText("读到的还是 CellClaw 自己的界面。请先切到要问的应用，再点悬浮球里的「识屏提问」。")
+                    addSystemNotice("读到的还是 CellClaw 自己的界面。请先切到要问的应用，再点「识屏」。")
                     statusView?.text = panelStatus(agentLoop.state.value)
                 } else {
                     pendingScreenContext = ctx
-                    screenBtn?.text = "已读取「${ctx.appLabel}」· 点击重新读取"
+                    updateScreenAttachmentUi()
                     askInput?.hint = "问关于「${ctx.appLabel}」的问题…"
-                    setResponseText("已读取「${ctx.appLabel}」的屏幕文字。\n输入你的问题后发送；直接发送会帮你总结屏幕重点。")
-                    statusView?.text = "屏幕已读取 · 等待提问"
+                    addSystemNotice("已读取「${ctx.appLabel}」的屏幕文字（读取时已隐藏悬浮球）。它只作为附件，点发送才会发给模型。")
+                    statusView?.text = "已读取屏幕 · 待发送"
                 }
             }.onFailure { error ->
                 pendingScreenContext = null
-                screenBtn?.text = "识屏提问 · 读取当前屏幕"
+                updateScreenAttachmentUi()
                 askInput?.hint = "输入消息…"
-                setResponseText("识屏失败：${error.message ?: "请确认已在系统设置中开启 CellClaw 无障碍服务"}")
+                val msg = error.message ?: "请确认已在系统设置中开启 CellClaw 无障碍服务"
+                addSystemNotice("识屏失败：$msg")
                 statusView?.text = panelStatus(agentLoop.state.value)
             }
+            updateSendState()
+        }
+    }
+
+    private fun updateScreenAttachmentUi() {
+        val ctx = pendingScreenContext
+        val chip = screenChip
+        val btn = screenBtn
+        if (ctx != null) {
+            chip?.text = "已附：${ctx.appLabel.take(10)} 屏幕文字 ×"
+            chip?.visibility = View.VISIBLE
+            btn?.background = roundedBg(Color.parseColor("#312E81"), 50f, 0.95f, Color.parseColor("#6366F1"), 1f)
+            btn?.setTextColor(Color.parseColor("#E0E7FF"))
+            btn?.contentDescription = "已读取屏幕，点击重新读取"
+        } else {
+            chip?.visibility = View.GONE
+            btn?.background = roundedBg(Color.parseColor("#2A2A3E"), 50f, 0.95f, Color.parseColor("#3F4661"), 1f)
+            btn?.setTextColor(Color.parseColor("#C7D2FE"))
+            btn?.contentDescription = "识屏：读取当前屏幕文字作为资料"
         }
     }
 
     private fun setOverlayContentVisible(visible: Boolean) {
         val actuallyVisible = visible && !overlayHidden
-        bubbleView?.visibility = if (actuallyVisible) View.VISIBLE else View.INVISIBLE
+        updateBubbleVisibility()
         if (panelVisible) {
             panelView?.visibility = if (actuallyVisible) View.VISIBLE else View.INVISIBLE
             backdropView?.visibility = if (actuallyVisible) View.VISIBLE else View.INVISIBLE
@@ -1121,11 +1446,16 @@ class OverlayService : Service() {
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
         serviceScope?.launch {
+            var lastState = agentLoop.state.value
             combine(agentLoop.state, approvalQueue.requests) { state, requests -> state to requests }
                 .collect { (state, requests) ->
                     updateHeader(state)
                     updateApproval(requests)
                     if (requests.isNotEmpty() && !panelVisible) showPanel()
+                    if (state == AgentState.IDLE && lastState != AgentState.IDLE && panelVisible) {
+                        refreshConversation()
+                    }
+                    lastState = state
                 }
         }
     }
@@ -1136,11 +1466,15 @@ class OverlayService : Service() {
                 when (event) {
                     is AgentEvent.UserMessage -> {
                         latestResponse.setLength(0)
-                        setResponseText("")
+                        onUserMessage(event.text)
                         if (!readingScreen) statusView?.text = "思考中…"
+                        updateSendState()
+                    }
+                    is AgentEvent.ConversationChanged -> {
+                        if (panelVisible) refreshConversation()
                     }
                     is AgentEvent.ThinkingText -> {
-                        if (panelVisible && !readingScreen && latestResponse.isEmpty()) {
+                        if (panelVisible && !readingScreen && chatEntries.none { it.role == "assistant" }) {
                             statusView?.text = "思考中…"
                         }
                     }
@@ -1159,12 +1493,22 @@ class OverlayService : Service() {
                     is AgentEvent.AssistantText -> {
                         if (event.text.isBlank()) return@collect
                         latestResponse.append(event.text)
-                        setResponseText(latestResponse.toString())
-                        if (!panelVisible) showResultCard(event.text)
+                        if (!readingScreen) {
+                            onAssistantText(event.text)
+                            if (panelVisible) {
+                                statusView?.text = panelStatus(agentLoop.state.value)
+                            } else {
+                                showResultCard(latestResponse.toString())
+                            }
+                        }
                     }
                     is AgentEvent.Error -> {
-                        setResponseText("错误：${event.message}")
-                        if (!panelVisible) showResultCard("错误：${event.message}")
+                        val message = "错误：${event.message}"
+                        if (panelVisible) {
+                            addSystemNotice(message)
+                        } else {
+                            showResultCard(message)
+                        }
                     }
                     else -> {}
                 }
@@ -1186,8 +1530,13 @@ class OverlayService : Service() {
             voiceManager.isListening.collect { listening ->
                 micBtn?.text = if (listening) "停止" else "语音"
                 micBtn?.setTextColor(
-                    if (listening) Color.parseColor("#FCA5A5") else Color.parseColor("#C7D2FE")
+                    if (listening) Color.parseColor("#FCA5A5") else Color.parseColor("#E0E7FF")
                 )
+                micBtn?.background = if (listening) {
+                    roundedBg(Color.parseColor("#3B1D24"), 22f, 0.95f, Color.parseColor("#EF4444"), 1f)
+                } else {
+                    roundedBg(Color.parseColor("#2A2A3E"), 22f, 0.95f, Color.parseColor("#4B5563"), 1f)
+                }
             }
         }
     }
@@ -1196,6 +1545,7 @@ class OverlayService : Service() {
         serviceScope?.launch {
             skillRegistry.skills.collect {
                 populateQuickSkills()
+                refreshQuickSkillsVisibility()
             }
         }
     }
@@ -1224,6 +1574,38 @@ class OverlayService : Service() {
         setOverlayContentVisible(true)
     }
 
+    private fun updateHeader(state: AgentState) {
+        val status = statusView ?: return
+        if (!readingScreen) {
+            status.text = panelStatus(state)
+            status.setTextColor(statusColor(state))
+        }
+        (bubbleView?.background as? GradientDrawable)?.setColor(stateColor(state))
+        updateSendState()
+    }
+
+    private fun updateApproval(requests: List<ApprovalRequest>) {
+        val box = approvalBox ?: return
+        val request = requests.firstOrNull()
+        if (request == null) {
+            currentApprovalId = null
+            box.visibility = View.GONE
+            return
+        }
+        val meta = ToolCatalog.meta(request.toolName)
+        currentApprovalId = request.id
+        approvalTitle?.text = "允许执行「${meta.title}」？"
+        approvalDesc?.text = buildString {
+            append(request.description)
+            val params = request.parameters.toString()
+            if (params.length > 2) {
+                append("\n参数：")
+                append(params.take(120))
+            }
+        }
+        box.visibility = View.VISIBLE
+    }
+
     private fun buildOverlayNotification(): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
@@ -1235,7 +1617,7 @@ class OverlayService : Service() {
         )
         return NotificationCompat.Builder(this, CellClawApp.CHANNEL_SERVICE)
             .setContentTitle("CellClaw 悬浮球已开启")
-            .setContentText("点悬浮球直接问，或拖动到屏幕边缘")
+            .setContentText("点悬浮球展开迷你工作台，拖动可移开")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -1244,11 +1626,10 @@ class OverlayService : Service() {
     }
 
     companion object {
-        private const val TAG = "OverlayService"
         private const val PANEL_COLOR = 0xFF151827.toInt()
         const val OVERLAY_NOTIFICATION_ID = 2
 
-        /** 悬浮窗服务是否真正在运行（供聊天页状态判断，避免只看配置开关） */
+        /** 悬浮球服务是否真正在运行（供聊天页状态判断，避免只看配置开关） */
         @Volatile
         var isRunning: Boolean = false
         const val ACTION_SHOW_PANEL = "com.cellclaw.overlay.SHOW_PANEL"

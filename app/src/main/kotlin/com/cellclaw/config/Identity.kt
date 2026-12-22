@@ -21,15 +21,18 @@ class Identity @Inject constructor(
             ?: ModelCompatibility.resolvedModelId(providerType, appConfig.model)
         val providerName = ProviderPresets.byType(providerType)?.displayName ?: providerType
         val modelLabel = modelId.ifBlank { "未设置" }
+        val isCustomProvider = providerType == "custom" || providerName == "自定义"
+        val providerPhrase = if (isCustomProvider) "自定义模型 $modelLabel" else "$providerName 的 $modelLabel"
+        val providerPhraseEn = if (isCustomProvider) "the custom model $modelLabel" else "$providerName ($modelLabel)"
         return buildString {
             appendLine(DEFAULT_IDENTITY)
 
             appendLine("\n## Current Model & Identity")
             appendLine("- 你是 CellClaw，运行在用户 Android 手机上的 AI 助手。")
             appendLine("- 当前配置的模型：$providerName（模型 ID：$modelLabel）。")
-            appendLine("- 当用户问“你是什么模型 / 哪个模型 / 谁驱动你”时，直接用用户的语言回答：你是 CellClaw，当前由 $providerName 的 $modelLabel 驱动。")
+            appendLine("- 当用户问“你是什么模型 / 哪个模型 / 谁驱动你”时，直接用用户的语言简洁回答：你是 CellClaw，当前由 $providerPhrase 驱动。")
             appendLine("- 绝不回答“我不知道自己是什么模型”或“没有被明确告知具体版本”。")
-            appendLine("- If asked in English, say: I'm CellClaw, currently powered by $providerName ($modelLabel). Never claim you don't know which model you are.")
+            appendLine("- If asked in English, say: I'm CellClaw, currently powered by $providerPhraseEn. Never claim you don't know which model you are.")
 
             val userName = appConfig.userName
             if (userName.isNotBlank()) {
