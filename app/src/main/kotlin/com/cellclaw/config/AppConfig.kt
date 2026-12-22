@@ -74,4 +74,14 @@ class AppConfig @Inject constructor(
     var heartbeatAlwaysPoll: Boolean
         get() = prefs.getBoolean("heartbeat_always_poll", false)
         set(value) = prefs.edit().putBoolean("heartbeat_always_poll", value).apply()
+
+    /** 自动检查更新 */
+    var autoCheckUpdates: Boolean
+        get() = prefs.getBoolean("auto_check_updates", true)
+        set(value) = prefs.edit().putBoolean("auto_check_updates", value).apply()
+
+    /** 最近一次已通知的更新 tag，避免重复提醒 */
+    var lastUpdateNotifiedTag: String
+        get() = prefs.getString("last_update_notified_tag", "") ?: ""
+        set(value) = prefs.edit().putString("last_update_notified_tag", value).apply()
 }

@@ -59,6 +59,9 @@ class SettingsViewModel @Inject constructor(
     private val _wakeWordEnabled = MutableStateFlow(appConfig.wakeWordEnabled)
     val wakeWordEnabled: StateFlow<Boolean> = _wakeWordEnabled.asStateFlow()
 
+    private val _autoCheckUpdates = MutableStateFlow(appConfig.autoCheckUpdates)
+    val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
+
     private val _availableModels = MutableStateFlow(modelsForProvider(_activeProvider.value))
     val availableModels: StateFlow<List<String>> = _availableModels.asStateFlow()
 
@@ -127,6 +130,11 @@ class SettingsViewModel @Inject constructor(
     fun setWakeWordEnabled(enabled: Boolean) {
         appConfig.wakeWordEnabled = enabled
         _wakeWordEnabled.value = enabled
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        appConfig.autoCheckUpdates = enabled
+        _autoCheckUpdates.value = enabled
     }
 
     fun setPermissionProfile(profile: PermissionProfile) {

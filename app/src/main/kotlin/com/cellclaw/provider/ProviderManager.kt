@@ -17,7 +17,8 @@ class ProviderManager @Inject constructor(
     private val anthropicProvider: AnthropicProvider,
     private val openAIProvider: OpenAIProvider,
     private val geminiProvider: GeminiProvider,
-    private val openRouterProvider: OpenRouterProvider
+    private val openRouterProvider: OpenRouterProvider,
+    private val modelRepository: com.cellclaw.model.ModelRepository
 ) {
     /**
      * 国产大模型厂商（均走 OpenAI 兼容 /chat/completions 协议）。
@@ -45,10 +46,35 @@ class ProviderManager @Inject constructor(
 
     /** Get the currently active provider, configured with its API key */
     fun activeProvider(): Provider {
+        // 多模型模式：优先使用「我的模型」里设置的当前默认模型
+        val activeModel = modelRepository.activeModel()
+        if (activeModel != null) {
+            val provider = providerFor(activeModel)
+            configureModel(provider, activeModel)
+            return provider
+        }
+        // 回退：旧版单供应商配置（Setup 向导）
         val type = appConfig.providerType
         val provider = providers[type] ?: anthropicProvider
         configureProvider(type, provider)
         return provider
+    }
+
+    /** 按接口格式选择 Provider 实现 */
+    private fun providerFor(model: com.cellclaw.model.ModelConfig): Provider = when (model.apiFormat) {
+        "anthropic" -> anthropicProvider
+        "gemini" -> geminiProvider
+        else -> openAIProvider
+    }
+
+    /** 用模型配置（baseUrl/格式/模型 ID/密钥）配置 Provider */
+    private fun configureModel(provider: Provider, model: com.cellclaw.model.ModelConfig) {
+        val apiKey = modelRepository.apiKeyFor(model) ?: return
+        when (model.apiFormat) {
+            "anthropic" -> (provider as? AnthropicProvider)?.configure(apiKey, model.modelId)
+            "gemini" -> (provider as? GeminiProvider)?.configure(apiKey, model.modelId)
+            else -> (provider as? OpenAIProvider)?.configure(apiKey, model.modelId, model.baseUrl)
+        }
     }
 
     /** Switch to a different provider */

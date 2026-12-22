@@ -43,7 +43,7 @@ Anthropic (Claude) · OpenAI (GPT) · Google (Gemini) · OpenRouter
 
 ## 📥 安装
 
-1. 从 [Releases](https://github.com/cyqmq/cellclaw/releases) 下载最新的 `CellClaw-cn-debug.apk`
+1. 从 [Releases](https://github.com/cyqmq/cellclaw/releases) 下载最新的 `CellClaw-v0.2.0-debug.apk`
 2. 传到手机，点击安装（需允许"未知来源"）
 3. 首次启动按向导配置：
 

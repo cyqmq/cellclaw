@@ -5,16 +5,16 @@ import javax.inject.Singleton
 
 enum class PermissionProfile(val displayName: String, val description: String) {
     FULL_AUTO(
-        "Full Auto",
-        "All actions auto-approved. Zero interruptions."
+        "全自动",
+        "所有操作自动批准，零打扰。"
     ),
     BALANCED(
-        "Balanced",
-        "Reads are automatic, writes and sends ask first."
+        "平衡",
+        "读取自动批准，发送和写入先询问。"
     ),
     CAUTIOUS(
-        "Cautious",
-        "Only basic reads are automatic. Everything else asks."
+        "谨慎",
+        "仅基础读取自动批准，其余都先询问。"
     )
 }
 

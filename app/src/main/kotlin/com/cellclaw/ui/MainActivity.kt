@@ -19,7 +19,10 @@ import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.screens.*
 import com.cellclaw.ui.theme.CellClawTheme
+import com.cellclaw.update.UpdateChecker
 import dagger.hilt.android.AndroidEntryPoint
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -27,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var appConfig: AppConfig
     @Inject lateinit var providerManager: ProviderManager
+    @Inject lateinit var updateChecker: UpdateChecker
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +46,16 @@ class MainActivity : ComponentActivity() {
             // Start overlay if enabled and permission granted
             if (appConfig.overlayEnabled && Settings.canDrawOverlays(this)) {
                 startForegroundService(Intent(this, OverlayService::class.java))
+            }
+            // 自动检查更新
+            if (appConfig.autoCheckUpdates) {
+                lifecycleScope.launch {
+                    updateChecker.check()?.let { info ->
+                        if (updateChecker.isNewer(info.version)) {
+                            updateChecker.notifyUpdate(info)
+                        }
+                    }
+                }
             }
         }
 
@@ -77,7 +91,52 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("settings") {
-                            SettingsScreen(onBack = { navController.popBackStack() })
+                            SettingsScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenModels = { navController.navigate("model_settings") },
+                                onOpenApprovals = { navController.navigate("settings_approvals") },
+                                onOpenAbout = { navController.navigate("about") }
+                            )
+                        }
+                        composable("about") {
+                            AboutScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable("settings_approvals") {
+                            ApprovalSettingsScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable("model_settings") {
+                            ModelSettingsScreen(
+                                onBack = { navController.popBackStack() },
+                                onAddModel = { navController.navigate("model_add") },
+                                onOpenModel = { id ->
+                                    navController.navigate("model_edit/$id")
+                                }
+                            )
+                        }
+                        composable("model_add") {
+                            AddModelScreen(
+                                onBack = { navController.popBackStack() },
+                                onSaved = {
+                                    navController.popBackStack(
+                                        "model_settings",
+                                        inclusive = false
+                                    )
+                                }
+                            )
+                        }
+                        composable(
+                            route = "model_edit/{modelId}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("modelId") {
+                                    type = androidx.navigation.NavType.StringType
+                                }
+                            )
+                        ) { entry ->
+                            val id = entry.arguments?.getString("modelId").orEmpty()
+                            ModelEditScreen(
+                                modelId = id,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
                         composable("skills") {
                             SkillsScreen(onBack = { navController.popBackStack() })
