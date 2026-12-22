@@ -4,214 +4,83 @@
 <p align="center">
 # CellClaw
 </p>
-**Autonomous AI assistant for Android.** CellClaw runs natively on your phone to do any task. No other hardware required.
 
-Built by and inspired by members of the Harvard, MIT, and Sundai.Club communities
-Additional inspiration from ZeroClaw
+**面向国人的 Android 自主 AI 助手。** 运行在手机本地，能通过通知栏、悬浮球直接提问，无需电脑。本分支在原版基础上新增了 **8 家国产大模型厂商** 并完成 **全界面汉化**。
 
-## What Can It Do?
+---
 
-CellClaw has **33 tools** across 12 categories that give the AI deep access to your phone:
+## ✨ 特性
 
-| Category | Tools | Examples |
-|----------|-------|---------|
-| **Messaging** | SMS, WhatsApp, Telegram, Instagram | "Text mom I'll be late", "Reply to my last WhatsApp" |
-| **Phone** | Calls, call history | "Call the pizza place", "Who called me today?" |
-| **Screen Control** | Read screen, tap, swipe, type, scroll | "Swipe right on Tinder", "Open Settings and turn on Bluetooth" |
-| **Vision** | Screenshots, image analysis | "What's on my screen?", "Read this menu for me" |
-| **Contacts & Calendar** | Search, create events | "When's my next meeting?", "Add John to my contacts" |
-| **Camera** | Photos, video | "Take a photo", "Record a 10 second video" |
-| **Files** | Read, write, list | "Save this to a file", "What's in my Downloads?" |
-| **Location** | GPS coordinates | "Where am I right now?" |
-| **Browser** | Open URLs, web search | "Search for nearby restaurants" |
-| **Email** | Send email | "Email my boss the report" |
-| **Sensors** | Accelerometer, gyroscope, light, pressure | "What's the ambient light level?" |
-| **System** | Shell commands, notifications, scheduling | "Run `ping google.com`", "Remind me in 30 minutes" |
+- 🔔 **通知栏内嵌提问** —— 下拉通知栏，通知条里的输入框直接打字问 AI，无需打开应用
+- 🫧 **悬浮球** —— 任意应用上层快速提问
+- 🤖 **智能体** —— 33 个工具，用自然语言让 AI 操作手机：发消息、打电话、截图识屏、查天气、定时提醒、控制 App 等
+- 📱 **快捷磁贴** —— 通知栏一键截图并让 AI 解释当前屏幕
+- 🎤 **语音** —— 语音输入 / 自动朗读回复 / 唤醒词
+- 🔐 **本地加密** —— API Key 用 Android Keystore 加密，无遥测、无追踪
 
-The AI decides which tools to use. You just describe what you want in plain language.
+---
 
-## Setup
+## 🏢 支持的 AI 厂商
 
-### Requirements
+### 国产厂商（本次新增）
 
-- Android 8.0+ (API 26)
-- An API key from one of: [Anthropic](https://console.anthropic.com/), [OpenAI](https://platform.openai.com/), [Google AI Studio](https://aistudio.google.com/), or [OpenRouter](https://openrouter.ai/)
+| 厂商 | 默认模型 | API Key 获取 |
+|---|---|---|
+| **DeepSeek 深度求索** | `deepseek-chat` | [platform.deepseek.com](https://platform.deepseek.com/) |
+| **Kimi 月之暗面** | `moonshot-v1-8k` | [platform.moonshot.cn](https://platform.moonshot.cn/) |
+| **智谱 GLM** | `glm-4-flash` | [open.bigmodel.cn](https://open.bigmodel.cn/) |
+| **通义千问 Qwen** | `qwen-plus` | [bailian.console.aliyun.com](https://bailian.console.aliyun.com/) |
+| **豆包 Doubao（火山方舟）** | `doubao-pro-32k` | [console.volcengine.com/ark](https://console.volcengine.com/ark) |
+| **MiniMax** | `MiniMax-Text-01` | [platform.minimaxi.com](https://platform.minimaxi.com/) |
+| **阶跃星辰 StepFun** | `step-2-16k` | [platform.stepfun.com](https://platform.stepfun.com/) |
+| **百度文心（千帆）** | `ernie-4.0-8k` | [console.bce.baidu.com/qianfan](https://console.bce.baidu.com/qianfan/) |
 
-### Install
+### 原版厂商（保留）
 
-1. Download the latest APK from [Releases](https://github.com/jordanthejet/cellclaw/releases)
-2. Enable "Install from unknown sources" if prompted
-3. Open CellClaw
+Anthropic (Claude) · OpenAI (GPT) · Google (Gemini) · OpenRouter
 
-### First Launch
+---
 
-CellClaw walks you through a 4-step setup:
+## 📥 安装
 
-1. **Choose your AI provider** — Pick Anthropic, OpenAI, Gemini, or OpenRouter and enter your API key. Keys are encrypted on-device using Android Keystore.
+1. 从 [Releases](https://github.com/cyqmq/cellclaw/releases) 下载最新的 `CellClaw-cn-debug.apk`
+2. 传到手机，点击安装（需允许"未知来源"）
+3. 首次启动按向导配置：
 
-2. **Set your name** (optional) — Helps personalize responses.
+   1. **选择 AI 服务商** —— 推荐选一家国产厂商，粘贴你的 API Key
+   2. **设置名字**（可选）
+   3. **选择自主级别** —— 建议 **平衡**（读取自动、发送/写入先询问）
+   4. **授权** —— 悬浮窗、无障碍服务、通知使用权
 
-3. **Choose an autonomy level** — Controls how much the AI can do without asking:
-   - **Full Auto** — Everything auto-approved. No interruptions.
-   - **Balanced** — Reads are automatic, sends/writes ask first. *(Recommended)*
-   - **Cautious** — Almost everything requires approval.
+4. 启动后，下拉通知栏即可在通知条输入框里直接提问
 
-4. **Grant permissions** — CellClaw needs three system permissions:
-   - **Display over other apps** — For the floating overlay bubble
-   - **Accessibility service** — For reading screens and controlling apps
-   - **Notification access** — For reading and acting on notifications
+---
 
-   Each links directly to the Android settings page where you enable it.
-
-After setup, CellClaw starts a foreground service and you're ready to go.
-
-## How It Works
-
-CellClaw runs an **agent loop** — a cycle where the AI thinks, calls tools, observes results, and repeats until the task is done:
-
-```
-You: "Open Tinder and swipe right on people over 30"
-  ↓
-AI thinks → calls app.launch(tinder)
-  ↓
-AI thinks → calls screen.read() → sees the profile
-  ↓
-AI thinks → calls screen.capture() + vision.analyze() → reads the age
-  ↓
-AI thinks → calls app.automate(swipe_right) or app.automate(swipe_left)
-  ↓
-AI thinks → repeats...
-```
-
-The AI decides the strategy. You don't write rules or scripts — it figures out what to do based on what it sees on screen.
-
-### Screen Reading
-
-CellClaw reads your screen in two ways:
-
-- **Accessibility tree** (`screen.read`) — Fast and free. Returns text, buttons, and UI elements as structured data. Works great for most apps.
-- **Screenshots** (`screen.capture` + `vision.analyze`) — Uses the AI's vision capability to understand images, game boards, charts, and canvas-rendered content that isn't in the accessibility tree.
-
-The AI picks the right approach based on the task.
-
-### Heartbeat System
-
-For long-running tasks (playing a chess game, monitoring an app, waiting for a response), CellClaw uses a **heartbeat** — a periodic check-in that wakes the AI to look at the screen and act if needed.
-
-- Starts at 5-second intervals, backs off to 60 seconds when nothing is happening
-- Resets to fast polling when the AI takes action
-- Keeps the wake lock alive so Android doesn't kill the process
-- Completely invisible — you won't see heartbeat activity in the chat
-
-### Approval System
-
-When the AI wants to do something sensitive (send a message, make a call, execute a script), CellClaw can ask for your approval first. This depends on your autonomy level:
-
-| Action Type | Full Auto | Balanced | Cautious |
-|------------|-----------|----------|----------|
-| Read SMS, contacts, screen | Auto | Auto | Auto |
-| Launch apps | Auto | Auto | Ask |
-| Send SMS, make calls | Auto | Ask | Ask |
-| Run shell commands | Auto | Ask | Ask |
-
-Approvals show up in the chat and in the notification. You can tap **Approve**, **Deny**, or **Always Allow** (auto-approves that tool for the session).
-
-## Interaction Methods
-
-- **Chat screen** — Full conversation interface with tool execution status
-- **Floating overlay** — Tap the bubble for quick questions without leaving your current app
-- **Notification reply** — Reply directly from the persistent notification
-- **"Explain Screen" button** — One-tap screenshot + AI explanation from the notification
-- **Quick Settings tile** — Toggle CellClaw from the notification shade
-- **Wake word** — Hands-free activation (requires microphone permission)
-
-## Supported AI Models
-
-| Provider | Models |
-|----------|--------|
-| **Anthropic** | Claude Sonnet 4.6, Claude Opus 4.6, Claude Haiku 4.5 |
-| **OpenAI** | GPT-5.2, GPT-5.2 Chat Latest, GPT-5 Mini, GPT-4.1, GPT-4.1 Mini |
-| **Google** | Gemini 3.1 Pro, Gemini 3 Flash, Gemini 2.5 Flash/Pro |
-| **OpenRouter** | Any model available on OpenRouter (Gemini, Claude, GPT, etc.) |
-
-Switch providers and models anytime in Settings.
-
-## Build from Source
+## 🛠 构建
 
 ```bash
-git clone https://github.com/jordanthejet/cellclaw.git
+git clone https://github.com/cyqmq/cellclaw.git
 cd cellclaw
-
-# Build debug APK
 ./gradlew assembleDebug
-
-# Install on connected device
-./gradlew installDebug
 ```
 
-**Requirements:**
-- Android Studio (Ladybug or newer) or Android SDK command-line tools
-- JDK 17
-- Android SDK 35
+产物：`app/build/outputs/apk/debug/app-debug.apk`
 
-Physical device recommended — the accessibility service doesn't fully work on emulators.
+**要求：** JDK 17、Android SDK 35（`local.properties` 写入 `sdk.dir`）
 
-## Project Structure
+> 依赖已配置阿里云镜像，国内构建无需翻墙。
 
-```
-app/src/main/kotlin/com/cellclaw/
-├── agent/        # AgentLoop, HeartbeatManager, AutonomyPolicy
-├── approval/     # ApprovalQueue, BiometricGate
-├── config/       # AppConfig, Identity (system prompt), SecureKeyStore
-├── di/           # Hilt dependency injection modules
-├── memory/       # Room database, ConversationStore, SemanticMemory
-├── provider/     # Anthropic, OpenAI, Gemini, OpenRouter implementations
-├── scheduler/    # WorkManager scheduled tasks
-├── service/      # Foreground service, Accessibility, Overlay, Notification listener
-├── skills/       # Markdown-defined reusable workflows
-├── tools/        # All 33 tool implementations
-├── ui/           # Jetpack Compose screens and ViewModels
-├── voice/        # Text-to-speech
-└── wakeword/     # TensorFlow Lite wake word detection
-```
+---
 
-## Adding a Tool
+## 🔒 隐私与安全
 
-1. Create `tools/YourTool.kt`:
-```kotlin
-class YourTool @Inject constructor() : Tool {
-    override val name = "category.action"
-    override val description = "What this tool does"
-    override val parameters = ToolParameters(listOf(
-        ToolParam("param_name", "string", "Description", required = true)
-    ))
-    override val requiresApproval = true
+- API Key 使用 Android Keystore（AES-256-GCM）加密存储，不落明文
+- 所有对话直接发往你选择的 AI 厂商，不经第三方服务器
+- 无遥测、无分析、无追踪
+- 敏感操作可通过自主级别控制，需要时需生物识别/审批确认
 
-    override suspend fun execute(params: JsonObject): ToolResult {
-        // Your implementation
-        return ToolResult.success(mapOf("result" to "value"))
-    }
-}
-```
+---
 
-2. Register it in `di/AppModule.kt`
-3. Add to `AutonomyPolicy.kt` if it requires approval
+## 📄 许可
 
-## Adding a Provider
-
-1. Create `provider/YourProvider.kt` implementing the `Provider` interface
-2. Handle request/response translation to the provider's API format
-3. Register in `ProviderManager`
-
-## Privacy & Security
-
-- **API keys are encrypted** on-device using Android Keystore (AES-256-GCM). Never stored in plaintext.
-- **You control what the AI can do** via the autonomy level. Sensitive actions can require explicit approval.
-- **Everything runs locally** — no CellClaw server. Your conversations go directly to your chosen AI provider.
-- **Biometric gate** available for sensitive operations (fingerprint/face unlock).
-- **No telemetry, no analytics, no tracking.**
-
-## License
-
-MIT
-
+基于原版 [CellClaw](https://github.com/frido22/cellclaw)（MIT License）修改分发。
