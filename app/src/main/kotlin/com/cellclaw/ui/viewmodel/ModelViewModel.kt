@@ -3,7 +3,10 @@ package com.cellclaw.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cellclaw.model.ModelConfig
+import com.cellclaw.model.ModelCompatibility
 import com.cellclaw.model.ModelRepository
+import com.cellclaw.model.ModelStatus
+import com.cellclaw.model.ProviderPresets
 import com.cellclaw.provider.ModelApiTester
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +37,22 @@ class ModelViewModel @Inject constructor(
     fun refresh() {
         _models.value = repository.models()
         _activeId.value = repository.activeModelId()
+    }
+
+    /** 统一状态计算（供设置页等展示全局一致的状态色与文案）。 */
+    fun statusOf(model: ModelConfig): ModelStatus {
+        val preset = ProviderPresets.byType(model.providerType)
+        return ModelStatus(
+            modelId = model.modelId,
+            providerName = preset?.displayName ?: model.providerType,
+            providerShortName = preset?.shortName ?: model.providerType,
+            providerType = model.providerType,
+            hasKey = repository.hasKey(model),
+            baseUrlPresent = model.baseUrl.isNotBlank(),
+            tested = model.tested,
+            legacy = false,
+            mismatch = ModelCompatibility.mismatchReason(model.providerType, model.modelId)
+        )
     }
 
     fun setActive(id: String) {

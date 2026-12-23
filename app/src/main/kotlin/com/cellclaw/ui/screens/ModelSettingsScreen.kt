@@ -1,5 +1,6 @@
 package com.cellclaw.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,30 +31,22 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,18 +55,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.cellclaw.model.ModelCompatibility
 import com.cellclaw.model.ModelConfig
+import com.cellclaw.model.ModelStatus
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.ui.components.ModelAvatar
+import com.cellclaw.ui.theme.modelStatusColor
+import com.cellclaw.ui.theme.modelStatusLabel
 import com.cellclaw.ui.viewmodel.ModelViewModel
-import kotlinx.coroutines.launch
 
 /**
  * 二级页：我的模型。
- * - 每个模型只出现一次，不再额外重复「当前默认模型」大卡
- * - 当前态只有一个「当前」徽章；编辑 / 删除通过卡片左滑（删除有撤销）
- * - 顶部「添加模型」入口，去掉底部巨型按钮和大片留白
+ * - 当前选中态用靛紫高亮（红只表示配置错误）
+ * - 状态统一：绿=已连接、黄=待验证、红=配置问题
+ * - 每张卡操作一致：点卡片查看详情、非当前可「设为当前」、「编辑」、「删除」（删除有二次确认）
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,39 +81,17 @@ fun ModelSettingsScreen(
     val activeId by viewModel.activeId.collectAsState()
 
     var query by remember { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<ModelConfig?>(null) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    var deleteTarget by remember { mutableStateOf<ModelConfig?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refresh() }
 
-    val filtered = remember(models, query, pendingDelete) {
+    val filtered = remember(models, query) {
         val q = query.trim()
-        val base = if (q.isEmpty()) models
+        if (q.isEmpty()) models
         else models.filter {
             it.title.contains(q, true) ||
                 it.modelId.contains(q, true) ||
                 (ProviderPresets.byType(it.providerType)?.displayName ?: "").contains(q, true)
-        }
-        base.filter { it.id != pendingDelete?.id }
-    }
-
-    fun requestDelete(model: ModelConfig) {
-        // 上一条还未撤销/落库：先真正删除，再处理新的一条
-        pendingDelete?.let { prev -> viewModel.removeModel(prev.id) }
-        pendingDelete = model
-        scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "已删除「${model.title}」",
-                actionLabel = "撤销",
-                duration = SnackbarDuration.Short
-            )
-            if (result == SnackbarResult.ActionPerformed) {
-                pendingDelete = null
-            } else {
-                viewModel.removeModel(model.id)
-                pendingDelete = null
-            }
         }
     }
 
@@ -139,8 +112,7 @@ fun ModelSettingsScreen(
                     }
                 }
             )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -150,7 +122,7 @@ fun ModelSettingsScreen(
         ) {
             if (models.isNotEmpty()) {
                 Text(
-                    "共 ${models.size} 个模型 · 点「设为当前」切换聊天使用的模型",
+                    "共 ${models.size} 个模型 · 点卡片查看详情，「设为当前」切换全局默认模型",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
@@ -217,96 +189,94 @@ fun ModelSettingsScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp)
                 ) {
                     items(filtered, key = { it.id }) { model ->
-                        SwipeDeleteCard(
+                        ModelCard(
                             model = model,
+                            status = viewModel.statusOf(model),
                             isActive = model.id == activeId,
+                            onOpen = { onOpenModel(model.id) },
                             onSetActive = { viewModel.setActive(model.id) },
-                            onEdit = { onOpenModel(model.id) },
-                            onDelete = { requestDelete(model) }
+                            onDelete = { deleteTarget = model }
                         )
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun SwipeDeleteCard(
-    model: ModelConfig,
-    isActive: Boolean,
-    onSetActive: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                false
-            } else {
-                true
-            }
-        }
-    )
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = true,
-        backgroundContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Icon(
-                    Icons.Default.DeleteOutline,
-                    contentDescription = "删除",
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(end = 22.dp)
+    // 删除二次确认（当前模型会说明自动切换到哪个模型）
+    deleteTarget?.let { target ->
+        val removingActive = target.id == activeId
+        val fallback = models.firstOrNull { it.id != target.id }
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除模型「${target.title}」？") },
+            text = {
+                Text(
+                    when {
+                        removingActive && fallback != null ->
+                            "这是当前正在使用的模型。删除后会自动切换到「${fallback.title}」。"
+                        removingActive && fallback == null ->
+                            "这是当前唯一的模型。删除后将没有可用模型，需要重新添加后才能继续对话。"
+                        else ->
+                            "删除后需要重新添加并填写 API Key 才能再次使用。"
+                    }
                 )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.removeModel(target.id)
+                        deleteTarget = null
+                    }
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
             }
-        }
-    ) {
-        ModelCard(
-            model = model,
-            isActive = isActive,
-            onSetActive = onSetActive,
-            onEdit = onEdit
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelCard(
     model: ModelConfig,
+    status: ModelStatus,
     isActive: Boolean,
+    onOpen: () -> Unit,
     onSetActive: () -> Unit,
-    onEdit: () -> Unit
+    onDelete: () -> Unit
 ) {
     val providerName = ProviderPresets.byType(model.providerType)?.displayName ?: model.providerType
-    val mismatch = ModelCompatibility.mismatchReason(model.providerType, model.modelId)
-    val subtitleParts = buildList {
-        if (model.displayName.isNotBlank() && model.modelId.isNotBlank()) add(model.modelId)
+    // 副标题：展示服务商，备注名与模型 ID 不同时再补模型 ID，避免重复同一串
+    val subtitle = buildList {
         add(providerName)
-        if (mismatch == null) add(if (model.tested) "已连接" else "待验证")
-    }
+        if (model.displayName.isNotBlank() &&
+            model.modelId.isNotBlank() &&
+            model.modelId != model.displayName
+        ) {
+            add(model.modelId)
+        }
+    }.joinToString(" · ")
+    val statusColor = modelStatusColor(status)
 
     Card(
+        onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            // 选中态用靛紫高亮，不用红色
+            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             1.dp,
-            if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
             else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Column(modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
+        Column(modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ModelAvatar(
                     providerType = model.providerType,
@@ -327,13 +297,13 @@ private fun ModelCard(
                         if (isActive) {
                             Spacer(Modifier.width(6.dp))
                             Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                                color = MaterialTheme.colorScheme.primary,
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
                                     "当前",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
@@ -341,12 +311,29 @@ private fun ModelCard(
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        subtitleParts.joinToString(" · "),
+                        subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(3.dp))
+                    // 统一状态色：绿=已连接 / 黄=待验证 / 红=配置问题
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(statusColor)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            modelStatusLabel(status),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = statusColor
+                        )
+                    }
                     if (model.supportsVision || model.supportsThinking) {
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -357,7 +344,7 @@ private fun ModelCard(
                 }
             }
 
-            if (mismatch != null) {
+            if (status.mismatch != null) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
@@ -376,7 +363,7 @@ private fun ModelCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            mismatch,
+                            status.mismatch,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -384,27 +371,40 @@ private fun ModelCard(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
                 if (!isActive) {
-                    TextButton(
+                    FilledTonalButton(
                         onClick = onSetActive,
-                        contentPadding = PaddingValues(horizontal = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Text("设为当前", style = MaterialTheme.typography.labelMedium)
                     }
+                    Spacer(Modifier.width(2.dp))
                 }
                 TextButton(
-                    onClick = onEdit,
+                    onClick = onOpen,
                     contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("编辑", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(
+                    onClick = onDelete,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("删除", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

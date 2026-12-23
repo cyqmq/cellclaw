@@ -17,6 +17,7 @@ import com.cellclaw.config.SecureKeyStore
 import com.cellclaw.memory.ConversationStore
 import com.cellclaw.model.ModelCompatibility
 import com.cellclaw.model.ModelRepository
+import com.cellclaw.model.ModelStatus
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.provider.AnthropicProvider
 import com.cellclaw.provider.ContentBlock
@@ -47,31 +48,6 @@ class ChatViewModel @Inject constructor(
     private val screenContextReader: ScreenContextReader,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
-
-    data class ModelStatus(
-        val modelId: String,
-        val providerName: String,
-        val providerShortName: String,
-        val providerType: String,
-        val hasKey: Boolean,
-        val baseUrlPresent: Boolean,
-        val tested: Boolean,
-        val legacy: Boolean,
-        val mismatch: String? = null
-    ) {
-        /** 配置完整且未失配（是否测试通过不影响可否发起对话） */
-        val isReady: Boolean get() = hasKey && baseUrlPresent && mismatch == null
-        /** 需要用户修复的配置问题；仅「待验证」不属于错误 */
-        val needsConfig: Boolean get() = mismatch != null || !hasKey || !baseUrlPresent
-        val stateLabel: String
-            get() = when {
-                mismatch != null -> "配置不匹配"
-                !hasKey -> "未配置密钥"
-                !baseUrlPresent -> "缺少地址"
-                !tested -> "待验证"
-                else -> "已连接"
-            }
-    }
 
     data class PendingSkillRun(val skill: Skill, val prompt: String)
 

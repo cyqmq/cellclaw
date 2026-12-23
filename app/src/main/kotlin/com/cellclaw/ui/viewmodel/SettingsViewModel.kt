@@ -8,6 +8,7 @@ import com.cellclaw.config.AppConfig
 import com.cellclaw.provider.ProviderInfo
 import com.cellclaw.provider.ProviderManager
 import com.cellclaw.ui.theme.ThemeModeHolder
+import com.cellclaw.voice.VoiceManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +19,8 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val appConfig: AppConfig,
     private val providerManager: ProviderManager,
-    private val autonomyPolicy: AutonomyPolicy
+    private val autonomyPolicy: AutonomyPolicy,
+    private val voiceManager: VoiceManager
 ) : ViewModel() {
 
     private val _permissionProfile = MutableStateFlow(
@@ -64,6 +66,15 @@ class SettingsViewModel @Inject constructor(
 
     private val _autoSpeakResponses = MutableStateFlow(appConfig.autoSpeakResponses)
     val autoSpeakResponses: StateFlow<Boolean> = _autoSpeakResponses.asStateFlow()
+
+    private val _ttsSpeechRate = MutableStateFlow(appConfig.ttsSpeechRate)
+    val ttsSpeechRate: StateFlow<Float> = _ttsSpeechRate.asStateFlow()
+
+    private val _ttsPitch = MutableStateFlow(appConfig.ttsPitch)
+    val ttsPitch: StateFlow<Float> = _ttsPitch.asStateFlow()
+
+    val ttsReady: StateFlow<Boolean> = voiceManager.isTtsReady
+    val isSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
 
     private val _overlayEnabled = MutableStateFlow(appConfig.overlayEnabled)
     val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
@@ -156,6 +167,29 @@ class SettingsViewModel @Inject constructor(
     fun setAutoSpeakResponses(enabled: Boolean) {
         appConfig.autoSpeakResponses = enabled
         _autoSpeakResponses.value = enabled
+    }
+
+    /** 初始化 TTS 引擎（进入语音设置页时调用） */
+    fun prepareTts() {
+        voiceManager.initialize()
+    }
+
+    fun setTtsSpeechRate(rate: Float) {
+        voiceManager.setSpeechRate(rate)
+        _ttsSpeechRate.value = appConfig.ttsSpeechRate
+    }
+
+    fun setTtsPitch(pitch: Float) {
+        voiceManager.setPitch(pitch)
+        _ttsPitch.value = appConfig.ttsPitch
+    }
+
+    fun previewSpeech() {
+        voiceManager.previewSpeech("你好，我是 CellClaw，这是当前的朗读效果。")
+    }
+
+    fun stopSpeech() {
+        voiceManager.stopSpeaking()
     }
 
     fun setOverlayEnabled(enabled: Boolean) {

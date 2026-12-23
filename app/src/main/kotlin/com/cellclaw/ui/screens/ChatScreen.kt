@@ -58,6 +58,7 @@ import com.cellclaw.agent.ToolCatalog
 import com.cellclaw.agent.ToolRisk
 import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.approval.ApprovalResult
+import com.cellclaw.model.ModelStatus
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.screen.ScreenContextReader
 import com.cellclaw.service.overlay.OverlayService
@@ -65,6 +66,7 @@ import com.cellclaw.skills.Skill
 import com.cellclaw.skills.SkillRisk
 import com.cellclaw.skills.skillExamplePrompt
 import com.cellclaw.ui.components.ModelAvatar
+import com.cellclaw.ui.theme.modelStatusColor
 import com.cellclaw.ui.viewmodel.ChatViewModel
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
@@ -780,12 +782,7 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val needsConfig = modelStatus?.needsConfig == true
-                        val stateColor = when {
-                            modelStatus == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                            modelStatus!!.needsConfig -> MaterialTheme.colorScheme.error
-                            !modelStatus!!.tested -> Color(0xFFF59E0B)
-                            else -> Color(0xFF22C55E)
-                        }
+                        val stateColor = modelStatusColor(modelStatus)
                         Surface(
                             onClick = { showModelPicker = true },
                             shape = RoundedCornerShape(50),
@@ -1452,12 +1449,7 @@ fun ChatScreen(
 
 // ── 小组件 ─────────────────────────────────────────────────────────────
 
-private fun modelDotColor(status: ChatViewModel.ModelStatus?): Color = when {
-    status == null -> Color(0xFF94A3B8)
-    status.needsConfig -> Color(0xFFEF4444)
-    !status.tested -> Color(0xFFF59E0B)
-    else -> Color(0xFF22C55E)
-}
+private fun modelDotColor(status: ModelStatus?): Color = modelStatusColor(status)
 
 @Composable
 private fun ToolbarIcon(
@@ -1696,7 +1688,7 @@ private fun SkillQuickRow(
 
 @Composable
 private fun EmptyChatState(
-    modelStatus: ChatViewModel.ModelStatus?,
+    modelStatus: ModelStatus?,
     overlayActive: Boolean,
     onOpenModels: () -> Unit
 ) {

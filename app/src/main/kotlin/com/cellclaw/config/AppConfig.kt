@@ -54,6 +54,16 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("auto_speak_responses", false)
         set(value) = prefs.edit().putBoolean("auto_speak_responses", value).apply()
 
+    /** TTS 语速（0.5~2.0） */
+    var ttsSpeechRate: Float
+        get() = prefs.getFloat("tts_speech_rate", 1.0f)
+        set(value) = prefs.edit().putFloat("tts_speech_rate", value.coerceIn(0.5f, 2.0f)).apply()
+
+    /** TTS 音调（0.5~2.0） */
+    var ttsPitch: Float
+        get() = prefs.getFloat("tts_pitch", 1.0f)
+        set(value) = prefs.edit().putFloat("tts_pitch", value.coerceIn(0.5f, 2.0f)).apply()
+
     var overlayEnabled: Boolean
         get() = prefs.getBoolean("overlay_enabled", false)
         set(value) = prefs.edit().putBoolean("overlay_enabled", value).apply()
@@ -201,4 +211,9 @@ class AppConfig @Inject constructor(
     var pendingUpdateUrl: String
         get() = prefs.getString("pending_update_url", "") ?: ""
         set(value) = prefs.edit().putString("pending_update_url", value).apply()
+
+    /** 用户点「忽略」的版本号：自动检查遇到该版本不再提示；有新版本时恢复提示 */
+    var ignoredUpdateVersion: String
+        get() = prefs.getString("ignored_update_version", "") ?: ""
+        set(value) = prefs.edit().putString("ignored_update_version", value).apply()
 }

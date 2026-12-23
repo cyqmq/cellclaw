@@ -9,6 +9,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.cellclaw.config.AppConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,12 +23,20 @@ import javax.inject.Singleton
 
 @Singleton
 class VoiceManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val appConfig: AppConfig
 ) {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var initialized = false
+
+    /** 待 TTS 就绪后播放的试听文本 */
+    @Volatile
+    private var pendingPreview: String? = null
+
+    private val _isTtsReady = MutableStateFlow(false)
+    val isTtsReady: StateFlow<Boolean> = _isTtsReady.asStateFlow()
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -52,8 +61,14 @@ class VoiceManager @Inject constructor(
 
         tts = TextToSpeech(context) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
+            _isTtsReady.value = ttsReady
             if (ttsReady) {
                 tts?.language = Locale.getDefault()
+                applySpeechSettings()
+                pendingPreview?.let { text ->
+                    pendingPreview = null
+                    speak(text)
+                }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         _isSpeaking.value = true
@@ -68,8 +83,37 @@ class VoiceManager @Inject constructor(
                 })
                 Log.d(TAG, "TTS initialized successfully")
             } else {
+                pendingPreview = null
                 Log.e(TAG, "TTS initialization failed")
             }
+        }
+    }
+
+    /** 把用户设置的语速与音调应用到当前 TTS 引擎 */
+    fun applySpeechSettings() {
+        if (!ttsReady) return
+        tts?.setSpeechRate(appConfig.ttsSpeechRate)
+        tts?.setPitch(appConfig.ttsPitch)
+    }
+
+    fun setSpeechRate(rate: Float) {
+        appConfig.ttsSpeechRate = rate
+        applySpeechSettings()
+    }
+
+    fun setPitch(pitch: Float) {
+        appConfig.ttsPitch = pitch
+        applySpeechSettings()
+    }
+
+    /** 试听当前音色：TTS 未就绪时先排队，就绪后自动播放 */
+    fun previewSpeech(text: String) {
+        initialize()
+        if (ttsReady && tts != null) {
+            applySpeechSettings()
+            speak(text)
+        } else {
+            pendingPreview = text
         }
     }
 
@@ -148,6 +192,8 @@ class VoiceManager @Inject constructor(
         tts?.shutdown()
         tts = null
         ttsReady = false
+        _isTtsReady.value = false
+        pendingPreview = null
         initialized = false
         _isListening.value = false
         _isSpeaking.value = false

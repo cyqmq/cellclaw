@@ -67,7 +67,6 @@ class UpdateManager @Inject constructor(
 
     @Volatile private var appInForeground = false
     @Volatile private var checking = false
-    @Volatile private var pendingAutoInstall = false
     private var awaitingInstallPermission = false
 
     private val downloadManager: DownloadManager
@@ -80,7 +79,7 @@ class UpdateManager @Inject constructor(
         appInForeground = foreground
     }
 
-    /** MainActivity.onStart：恢复持久化状态并做节流的自动检查。 */
+    /** 更新逻辑：只检查与提示，绝不自动下载或自动安装，由用户在弹窗里选「更新 / 忽略」。 */
     fun onAppForeground() {
         scope.launch {
             syncState()
@@ -94,11 +93,11 @@ class UpdateManager @Inject constructor(
             if (now - appConfig.lastUpdateCheckAt < AUTO_CHECK_INTERVAL_MS &&
                 current !is UpdateState.Failed
             ) return@launch
-            checkAndMaybeDownload(autoDownload = true)
+            checkForUpdate(manual = false)
         }
     }
 
-    /** MainActivity.onResume：处理授权返回与通知点击后的自动安装。 */
+    /** MainActivity.onResume：处理安装未知来源授权返回（用户已主动点过安装）。 */
     fun onHostResume() {
         scope.launch {
             if (_state.value is UpdateState.Idle) syncState()
@@ -111,20 +110,6 @@ class UpdateManager @Inject constructor(
                     _showInstallPermissionPrompt.value = true
                 }
             }
-            tryPendingAutoInstall()
-        }
-    }
-
-    /** 通知点击「安装」进入应用时调用（MainActivity 处理 intent 附加数据）。 */
-    fun requestInstallFromNotification() {
-        pendingAutoInstall = true
-    }
-
-    /** 状态变为 Ready 且前台时，消费一次自动安装意图。 */
-    fun tryPendingAutoInstall() {
-        if (_state.value is UpdateState.Ready && pendingAutoInstall) {
-            pendingAutoInstall = false
-            installReadyInternal()
         }
     }
 
@@ -136,7 +121,7 @@ class UpdateManager @Inject constructor(
 
     // ── 检查 ──────────────────────────────────────────────────────────────
 
-    /** 手动检查（About 页），不自动下载。 */
+    /** 手动检查（About 页 / 关于与调试）：发现新版本只弹提示，不自动下载。 */
     fun manualCheck() {
         scope.launch {
             val current = _state.value
@@ -149,11 +134,11 @@ class UpdateManager @Inject constructor(
                 _state.value is UpdateState.Downloading ||
                 _state.value is UpdateState.Ready
             ) return@launch
-            checkAndMaybeDownload(autoDownload = false)
+            checkForUpdate(manual = true)
         }
     }
 
-    /** 后台周期任务入口（UpdateCheckWorker）。 */
+    /** 后台周期任务入口（UpdateCheckWorker）：只检查并提示，不自动下载。 */
     suspend fun checkInBackground() {
         if (!appConfig.autoCheckUpdates) return
         syncState()
@@ -162,10 +147,20 @@ class UpdateManager @Inject constructor(
             current is UpdateState.Downloading ||
             current is UpdateState.Ready
         ) return
-        checkAndMaybeDownload(autoDownload = true)
+        checkForUpdate(manual = false)
     }
 
-    private suspend fun checkAndMaybeDownload(autoDownload: Boolean) {
+    /** 用户选择「忽略」当前新版本：记住该版本，后续自动检查不再打扰；有更新版本时再提示。 */
+    fun ignoreUpdate(info: UpdateInfo) {
+        appConfig.ignoredUpdateVersion = info.version
+        appConfig.pendingUpdateVersion = ""
+        appConfig.pendingUpdateUrl = ""
+        if (_state.value is UpdateState.Available) {
+            _state.value = UpdateState.Idle
+        }
+    }
+
+    private suspend fun checkForUpdate(manual: Boolean) {
         if (checking) return
         checking = true
         _state.value = UpdateState.Checking
@@ -181,14 +176,15 @@ class UpdateManager @Inject constructor(
                 _state.value = UpdateState.UpToDate
                 return
             }
-            if (autoDownload) {
-                startDownloadInternal(info)
-            } else {
-                // 无 APK 时用 release 页兜底，持久化以便下次打开应用还能看到
-                appConfig.pendingUpdateVersion = info.version
-                appConfig.pendingUpdateUrl = info.apkUrl ?: info.releaseUrl
-                _state.value = UpdateState.Available(info)
+            // 自动检查遇到用户已忽略的版本：静默跳过；手动检查仍展示提示
+            if (!manual && info.version == appConfig.ignoredUpdateVersion) {
+                _state.value = UpdateState.Idle
+                return
             }
+            // 只提示，不自动下载；用户点「更新」才开始下载
+            appConfig.pendingUpdateVersion = info.version
+            appConfig.pendingUpdateUrl = info.apkUrl ?: info.releaseUrl
+            _state.value = UpdateState.Available(info)
         } finally {
             checking = false
         }
@@ -306,11 +302,11 @@ class UpdateManager @Inject constructor(
         appConfig.updateDownloadId = -1L
         appConfig.lastUpdateNotifiedTag = info.tag
         _state.value = UpdateState.Ready(info)
-        if (appInForeground) {
-            pendingAutoInstall = true
-        } else {
+        if (!appInForeground) {
+            // 后台完成：发「点击安装」通知，用户点击后才调起安装器
             postInstallNotification(info)
         }
+        // 前台完成：由弹窗提示，用户点「立即安装」才安装，绝不自动安装
     }
 
     private fun failDownload(status: DownloadStatus, info: UpdateInfo) {
@@ -438,9 +434,9 @@ class UpdateManager @Inject constructor(
             }
             return@withContext
         }
-        // 旧版本遗留：未能通知时暂存的待更新
+        // 旧版本遗留：未能通知时暂存的待更新（已忽略的版本不恢复提示）
         val pv = appConfig.pendingUpdateVersion
-        if (pv.isNotBlank() && updateChecker.isNewer(pv)) {
+        if (pv.isNotBlank() && pv != appConfig.ignoredUpdateVersion && updateChecker.isNewer(pv)) {
             val url = appConfig.pendingUpdateUrl
             val info = UpdateInfo(
                 version = pv,

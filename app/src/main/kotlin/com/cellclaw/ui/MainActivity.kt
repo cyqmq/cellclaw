@@ -94,17 +94,6 @@ class MainActivity : ComponentActivity() {
 
         val pendingMessage = intent?.getStringExtra("message")
 
-        // 前台下载完成后自动拉起安装器（只消费一次）
-        lifecycleScope.launch {
-            updateManager.state.collect { state ->
-                if (state is UpdateState.Ready &&
-                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                ) {
-                    updateManager.tryPendingAutoInstall()
-                }
-            }
-        }
-
         setContent {
             val themeMode by ThemeModeHolder.mode.collectAsState()
             CellClawTheme(themeMode = themeMode) {
@@ -178,8 +167,6 @@ class MainActivity : ComponentActivity() {
                                 onOpenOverlayCustomize = { navController.navigate("overlay_settings") },
                                 onOpenProfile = { navController.navigate("profile") },
                                 onOpenVoice = { navController.navigate("voice") },
-                                onOpenPreferences = { navController.navigate("preferences") },
-                                onOpenDefaultModel = { navController.navigate("default_model") },
                                 onOpenDataSettings = { navController.navigate("data_settings") },
                                 onOpenQuickStart = { navController.navigate("quickstart") },
                                 onOpenSystemPermissions = {
@@ -197,15 +184,6 @@ class MainActivity : ComponentActivity() {
                         }
                         composable("voice") {
                             VoiceScreen(onBack = { navController.popBackStack() })
-                        }
-                        composable("preferences") {
-                            PreferencesScreen(onBack = { navController.popBackStack() })
-                        }
-                        composable("default_model") {
-                            DefaultModelScreen(
-                                onBack = { navController.popBackStack() },
-                                onOpenModels = { navController.navigate("model_settings") }
-                            )
                         }
                         composable("data_settings") {
                             DataSettingsScreen(onBack = { navController.popBackStack() })
@@ -337,10 +315,13 @@ class MainActivity : ComponentActivity() {
                                     TextButton(onClick = {
                                         dismissedUpdateKey = dialogKey
                                         updateManager.startDownload(s.info)
-                                    }) { Text("后台下载") }
+                                    }) { Text("更新") }
                                 },
                                 dismissButton = {
-                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("稍后") }
+                                    TextButton(onClick = {
+                                        dismissedUpdateKey = dialogKey
+                                        updateManager.ignoreUpdate(s.info)
+                                    }) { Text("忽略") }
                                 }
                             )
                         }
@@ -348,7 +329,7 @@ class MainActivity : ComponentActivity() {
                             AlertDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
                                 title = { Text("正在后台下载 v${s.info.version}") },
-                                text = { Text("系统下载服务会在后台继续下载，通知栏可查看进度；完成后会自动调起系统安装器。若应用在后台，会先发「点击安装」通知。") },
+                                text = { Text("系统下载服务会在后台继续下载，通知栏可查看进度；下载并校验完成后会提示你选择安装。") },
                                 confirmButton = {
                                     TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("隐藏") }
                                 }
@@ -432,7 +413,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleUpdateIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(UpdateManager.EXTRA_INSTALL_UPDATE, false) == true) {
-            updateManager.requestInstallFromNotification()
+            // 通知点击进入后由 Ready 对话框让用户确认安装，不自动安装
             intent.removeExtra(UpdateManager.EXTRA_INSTALL_UPDATE)
         }
     }
