@@ -7,6 +7,7 @@ import com.cellclaw.agent.ToolApprovalPolicy
 import com.cellclaw.config.AppConfig
 import com.cellclaw.provider.ProviderInfo
 import com.cellclaw.provider.ProviderManager
+import com.cellclaw.ui.theme.ThemeModeHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _userName = MutableStateFlow(appConfig.userName)
     val userName: StateFlow<String> = _userName.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(appConfig.themeMode)
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _personality = MutableStateFlow(appConfig.personalityPrompt)
+    val personality: StateFlow<String> = _personality.asStateFlow()
 
     private val _autoStartOnBoot = MutableStateFlow(appConfig.autoStartOnBoot)
     val autoStartOnBoot: StateFlow<Boolean> = _autoStartOnBoot.asStateFlow()
@@ -123,6 +130,17 @@ class SettingsViewModel @Inject constructor(
     fun setUserName(name: String) {
         appConfig.userName = name
         _userName.value = name
+    }
+
+    fun setThemeMode(mode: String) {
+        appConfig.themeMode = mode
+        _themeMode.value = mode
+        ThemeModeHolder.update(mode)
+    }
+
+    fun setPersonality(text: String) {
+        appConfig.personalityPrompt = text
+        _personality.value = text
     }
 
     fun setAutoStartOnBoot(enabled: Boolean) {

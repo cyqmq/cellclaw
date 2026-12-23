@@ -511,7 +511,12 @@ private fun SkillCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    skill.triggers.forEach { trigger -> TriggerChip("说「$trigger」") }
+                    val shown = skill.triggers.take(2)
+                    shown.forEach { trigger -> TriggerChip("说「$trigger」") }
+                    val extra = skill.triggers.size - shown.size
+                    if (extra > 0) {
+                        TriggerChip("+$extra 个")
+                    }
                 }
             }
 

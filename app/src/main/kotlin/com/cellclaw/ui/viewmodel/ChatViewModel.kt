@@ -334,6 +334,11 @@ class ChatViewModel @Inject constructor(
         agentLoop.switchConversation(id)
     }
 
+    fun clearCurrentConversation() {
+        _pendingSkillConfirm.value = null
+        agentLoop.clearCurrentConversation()
+    }
+
     fun consumePendingPrompt() {
         savedStateHandle[KEY_PENDING_PROMPT] = null
     }

@@ -99,6 +99,18 @@ class AgentLoop @Inject constructor(
         }
     }
 
+    /** 清空当前会话的全部消息（保留会话 id 与历史列表） */
+    fun clearCurrentConversation() {
+        currentJob?.cancel()
+        currentSkill = null
+        _state.value = AgentState.IDLE
+        currentJob = scope.launch {
+            conversationStore.clearCurrentConversation()
+            loadStoredHistory()
+            _events.emit(AgentEvent.ConversationChanged(conversationStore.currentId()))
+        }
+    }
+
     /**
      * Submit a heartbeat prompt. Unlike submitMessage(), this does NOT cancel the
      * current job. If the agent is busy, it reports SKIPPED_BUSY to the heartbeat manager.

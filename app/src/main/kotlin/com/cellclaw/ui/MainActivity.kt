@@ -2,6 +2,7 @@ package com.cellclaw.ui
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +51,7 @@ import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.screens.*
 import com.cellclaw.ui.theme.CellClawTheme
+import com.cellclaw.ui.theme.ThemeModeHolder
 import com.cellclaw.update.UpdateManager
 import com.cellclaw.update.UpdateState
 import dagger.hilt.android.AndroidEntryPoint
@@ -72,6 +74,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ThemeModeHolder.update(appConfig.themeMode)
         handleUpdateIntent(intent)
 
         // Handle debug setup via adb: am start -n com.cellclaw/.ui.MainActivity
@@ -103,7 +106,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            CellClawTheme {
+            val themeMode by ThemeModeHolder.mode.collectAsState()
+            CellClawTheme(themeMode = themeMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -137,6 +141,7 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToModels = { navController.navigate("model_settings") },
                                 onNavigateToHistory = { navController.navigate("history") },
                                 onNavigateToAbout = { navController.navigate("about") },
+                                onNavigateToToolApprovals = { navController.navigate("settings_approvals") },
                                 versionName = BuildConfig.VERSION_NAME,
                                 initialMessage = pendingMessage
                             )
@@ -170,7 +175,46 @@ class MainActivity : ComponentActivity() {
                                 onOpenModels = { navController.navigate("model_settings") },
                                 onOpenApprovals = { navController.navigate("settings_approvals") },
                                 onOpenAbout = { navController.navigate("about") },
-                                onOpenOverlayCustomize = { navController.navigate("overlay_settings") }
+                                onOpenOverlayCustomize = { navController.navigate("overlay_settings") },
+                                onOpenProfile = { navController.navigate("profile") },
+                                onOpenVoice = { navController.navigate("voice") },
+                                onOpenPreferences = { navController.navigate("preferences") },
+                                onOpenDefaultModel = { navController.navigate("default_model") },
+                                onOpenDataSettings = { navController.navigate("data_settings") },
+                                onOpenQuickStart = { navController.navigate("quickstart") },
+                                onOpenSystemPermissions = {
+                                    this@MainActivity.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:${this@MainActivity.packageName}")
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            )
+                        }
+                        composable("profile") {
+                            ProfileScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable("voice") {
+                            VoiceScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable("preferences") {
+                            PreferencesScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable("default_model") {
+                            DefaultModelScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenModels = { navController.navigate("model_settings") }
+                            )
+                        }
+                        composable("data_settings") {
+                            DataSettingsScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable("quickstart") {
+                            QuickStartScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenModels = { navController.navigate("model_settings") },
+                                onOpenSettings = { navController.navigate("settings") }
                             )
                         }
                         composable("overlay_settings") {

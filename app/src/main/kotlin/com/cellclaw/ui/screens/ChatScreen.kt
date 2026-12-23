@@ -89,6 +89,7 @@ fun ChatScreen(
     onNavigateToModels: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToAbout: () -> Unit = {},
+    onNavigateToToolApprovals: () -> Unit = {},
     versionName: String = "0.4.6",
     initialMessage: String? = null,
     viewModel: ChatViewModel = hiltViewModel(),
@@ -114,6 +115,8 @@ fun ChatScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
+    var showClearConversationDialog by remember { mutableStateOf(false) }
+    var overlayBannerDismissed by rememberSaveable { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -433,10 +436,18 @@ fun ChatScreen(
                 )
                 DrawerItem(
                     icon = Icons.Default.AutoAwesome,
-                    label = "技能 / 工具",
+                    label = "技能",
                     onClick = {
                         scope.launch { drawerState.close() }
                         onNavigateToSkills()
+                    }
+                )
+                DrawerItem(
+                    icon = Icons.Default.Shield,
+                    label = "工具与权限审批",
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToToolApprovals()
                     }
                 )
                 DrawerItem(
@@ -504,11 +515,27 @@ fun ChatScreen(
                                 onDismissRequest = { showOverflowMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("关于 CellClaw") },
-                                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                                    text = { Text("切换模型") },
+                                    leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
                                     onClick = {
                                         showOverflowMenu = false
-                                        onNavigateToAbout()
+                                        showModelPicker = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("清空当前对话") },
+                                    leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showClearConversationDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("设置") },
+                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onNavigateToSettings()
                                     }
                                 )
                             }
@@ -522,12 +549,13 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // 未开启 / 未授权时的可点状态胶囊
-            if (!overlayActive) {
+            // 未开启 / 未授权时的可点状态胶囊（仅空态显示，可关闭，不常驻）
+            if (!overlayActive && messages.isEmpty() && !overlayBannerDismissed) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
+                        .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         onClick = {
@@ -539,7 +567,8 @@ fun ChatScreen(
                             }
                         },
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
@@ -559,6 +588,18 @@ fun ChatScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    IconButton(
+                        onClick = { overlayBannerDismissed = true },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "关闭提示",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -781,6 +822,15 @@ fun ChatScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (modelStatus != null) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(stateColor)
+                                    )
+                                }
                                 Spacer(Modifier.width(2.dp))
                                 Icon(
                                     Icons.Default.ArrowDropDown,
@@ -790,22 +840,6 @@ fun ChatScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
-                        if (modelStatus != null) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(stateColor)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                modelStatus!!.stateLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = stateColor,
-                                maxLines = 1
-                            )
                         }
                     }
 
@@ -1059,6 +1093,25 @@ fun ChatScreen(
                     ) { Text("开启悬浮球") }
                 }
             } else null
+        )
+    }
+
+    if (showClearConversationDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConversationDialog = false },
+            title = { Text("清空当前对话？") },
+            text = { Text("将删除当前会话的全部消息，此操作不可撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConversationDialog = false
+                        viewModel.clearCurrentConversation()
+                    }
+                ) { Text("清空", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConversationDialog = false }) { Text("取消") }
+            }
         )
     }
 

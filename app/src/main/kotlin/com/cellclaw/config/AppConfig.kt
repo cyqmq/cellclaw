@@ -41,6 +41,11 @@ class AppConfig @Inject constructor(
         get() = prefs.getString("user_name", "") ?: ""
         set(value) = prefs.edit().putString("user_name", value).apply()
 
+    /** 颜色模式：system / light / dark */
+    var themeMode: String
+        get() = prefs.getString("theme_mode", "system") ?: "system"
+        set(value) = prefs.edit().putString("theme_mode", value).apply()
+
     var voiceEnabled: Boolean
         get() = prefs.getBoolean("voice_enabled", false)
         set(value) = prefs.edit().putBoolean("voice_enabled", value).apply()
