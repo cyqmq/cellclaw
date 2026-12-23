@@ -116,7 +116,7 @@ fun AboutScreen(
 
             Text(
                 "不离开当前应用的 Android AI 助手：通知栏、悬浮球、快速回复、屏幕识读，一站直达。" +
-                    "支持 Anthropic、OpenAI、Gemini、OpenRouter 与自定义 OpenAI 兼容接口。",
+                    "支持 DeepSeek、Kimi、通义等预设，以及 Anthropic、OpenAI、Gemini、OpenRouter 与自定义兼容接口。",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

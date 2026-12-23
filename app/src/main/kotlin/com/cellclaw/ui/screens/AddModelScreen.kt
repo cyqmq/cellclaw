@@ -390,8 +390,11 @@ fun AddModelScreen(
                                 shape = MaterialTheme.shapes.small
                             ) {
                                 Text(
-                                    "POST $requestUrl",
+                                    if (baseUrl.isBlank()) "填写 API 地址后显示完整 URL"
+                                    else "POST $requestUrl",
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = if (baseUrl.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(10.dp)

@@ -1,5 +1,6 @@
 package com.cellclaw.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,19 +35,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,12 +66,12 @@ import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.ui.components.ModelAvatar
 import com.cellclaw.ui.viewmodel.ModelViewModel
+import kotlinx.coroutines.launch
 
 /**
  * 二级页：我的模型。
  * - 每个模型只出现一次，不再额外重复「当前默认模型」大卡
- * - 当前态只有一个「当前」徽章；编辑 / 删除按钮常驻在卡片上
- * - 支持设为当前；删除有二次确认
+ * - 当前态只有一个「当前」徽章；编辑 / 删除通过卡片左滑（删除有撤销）
  * - 顶部「添加模型」入口，去掉底部巨型按钮和大片留白
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,17 +86,39 @@ fun ModelSettingsScreen(
     val activeId by viewModel.activeId.collectAsState()
 
     var query by remember { mutableStateOf("") }
-    var deleteTarget by remember { mutableStateOf<ModelConfig?>(null) }
+    var pendingDelete by remember { mutableStateOf<ModelConfig?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { viewModel.refresh() }
 
-    val filtered = remember(models, query) {
+    val filtered = remember(models, query, pendingDelete) {
         val q = query.trim()
-        if (q.isEmpty()) models
+        val base = if (q.isEmpty()) models
         else models.filter {
             it.title.contains(q, true) ||
                 it.modelId.contains(q, true) ||
                 (ProviderPresets.byType(it.providerType)?.displayName ?: "").contains(q, true)
+        }
+        base.filter { it.id != pendingDelete?.id }
+    }
+
+    fun requestDelete(model: ModelConfig) {
+        // 上一条还未撤销/落库：先真正删除，再处理新的一条
+        pendingDelete?.let { prev -> viewModel.removeModel(prev.id) }
+        pendingDelete = model
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "已删除「${model.title}」",
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                pendingDelete = null
+            } else {
+                viewModel.removeModel(model.id)
+                pendingDelete = null
+            }
         }
     }
 
@@ -107,7 +139,8 @@ fun ModelSettingsScreen(
                     }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -184,39 +217,64 @@ fun ModelSettingsScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp)
                 ) {
                     items(filtered, key = { it.id }) { model ->
-                        ModelCard(
+                        SwipeDeleteCard(
                             model = model,
                             isActive = model.id == activeId,
                             onSetActive = { viewModel.setActive(model.id) },
                             onEdit = { onOpenModel(model.id) },
-                            onDelete = { deleteTarget = model }
+                            onDelete = { requestDelete(model) }
                         )
                     }
                 }
             }
         }
     }
+}
 
-    deleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
-            title = { Text("删除模型？") },
-            text = {
-                Text("「${target.title}」及其保存的 API Token 将被永久删除，无法恢复。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.removeModel(target.id)
-                        deleteTarget = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text("删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+@Composable
+private fun SwipeDeleteCard(
+    model: ModelConfig,
+    isActive: Boolean,
+    onSetActive: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onDelete()
+                false
+            } else {
+                true
             }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(
+                    Icons.Default.DeleteOutline,
+                    contentDescription = "删除",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(end = 22.dp)
+                )
+            }
+        }
+    ) {
+        ModelCard(
+            model = model,
+            isActive = isActive,
+            onSetActive = onSetActive,
+            onEdit = onEdit
         )
     }
 }
@@ -226,8 +284,7 @@ private fun ModelCard(
     model: ModelConfig,
     isActive: Boolean,
     onSetActive: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onEdit: () -> Unit
 ) {
     val providerName = ProviderPresets.byType(model.providerType)?.displayName ?: model.providerType
     val mismatch = ModelCompatibility.mismatchReason(model.providerType, model.modelId)
@@ -348,15 +405,6 @@ private fun ModelCard(
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("编辑", style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(
-                    onClick = onDelete,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("删除", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

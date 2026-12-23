@@ -66,6 +66,7 @@ import com.cellclaw.skills.SkillRisk
 import com.cellclaw.skills.skillExamplePrompt
 import com.cellclaw.ui.components.ModelAvatar
 import com.cellclaw.ui.viewmodel.ChatViewModel
+import com.cellclaw.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,8 +88,11 @@ fun ChatScreen(
     onNavigateToApprovals: () -> Unit,
     onNavigateToModels: () -> Unit,
     onNavigateToHistory: () -> Unit,
+    onNavigateToAbout: () -> Unit = {},
+    versionName: String = "0.4.6",
     initialMessage: String? = null,
-    viewModel: ChatViewModel = hiltViewModel()
+    viewModel: ChatViewModel = hiltViewModel(),
+    settingsViewModel: SettingsViewModel = hiltViewModel()
 ) {
     val messages by viewModel.messages.collectAsState()
     val agentState by viewModel.agentState.collectAsState()
@@ -105,6 +109,11 @@ fun ChatScreen(
     val voiceEnabled by viewModel.voiceEnabled.collectAsState()
     val enabledSkills by viewModel.enabledSkills.collectAsState()
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
+    val userName by settingsViewModel.userName.collectAsState()
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showNameDialog by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -319,52 +328,195 @@ fun ChatScreen(
     val hasPayload = inputText.isNotBlank() || pendingScreenContext != null ||
         pendingFile != null || pendingImage != null
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "CellClaw",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            inputText = ""
-                            pendingScreenContext = null
-                            pendingFile = null
-                            pendingImage = null
-                            viewModel.newConversation()
-                        }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.width(300.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF14182B), Color(0xFF232748), Color(0xFF343A66))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AddComment, contentDescription = "新对话")
-                    }
-                    IconButton(onClick = onNavigateToHistory) {
-                        Icon(Icons.Default.History, contentDescription = "历史会话")
-                    }
-                    FilledTonalButton(
-                        onClick = onNavigateToSkills,
-                        modifier = Modifier.height(36.dp),
-                        contentPadding = PaddingValues(horizontal = 9.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.AutoAwesome,
+                        Image(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.fillMaxSize()
                         )
-                        Spacer(Modifier.width(3.dp))
-                        Text("技能", style = MaterialTheme.typography.labelLarge)
                     }
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置")
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            "CellClaw",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "AI 助手",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-            )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // 个人资料：头像 + 用户名（点击可编辑）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showNameDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            userName.ifBlank { "未设置名字" },
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "点这里设置称呼",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = "编辑名字",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(6.dp))
+
+                DrawerItem(
+                    icon = Icons.Default.History,
+                    label = "聊天历史",
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToHistory()
+                    }
+                )
+                DrawerItem(
+                    icon = Icons.Default.AutoAwesome,
+                    label = "技能 / 工具",
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToSkills()
+                    }
+                )
+                DrawerItem(
+                    icon = Icons.Default.Settings,
+                    label = "设置",
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToSettings()
+                    }
+                )
+
+                Spacer(Modifier.weight(1f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                DrawerItem(
+                    icon = Icons.Default.Info,
+                    label = "关于 CellClaw",
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToAbout()
+                    }
+                )
+                Text(
+                    "版本 v$versionName",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)
+                )
+            }
         }
-    ) { padding ->
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "菜单")
+                        }
+                    },
+                    title = {
+                        Text(
+                            "CellClaw",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                inputText = ""
+                                pendingScreenContext = null
+                                pendingFile = null
+                                pendingImage = null
+                                viewModel.newConversation()
+                            }
+                        ) {
+                            Icon(Icons.Default.AddComment, contentDescription = "新对话")
+                        }
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("关于 CellClaw") },
+                                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onNavigateToAbout()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+        ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -739,7 +891,7 @@ fun ChatScreen(
                             ) {
                                 ToolbarIcon(
                                     icon = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                                    label = if (isListening) "停止" else "语音",
+                                    label = "",
                                     active = isListening,
                                     activeColor = MaterialTheme.colorScheme.error,
                                     contentDescription = when {
@@ -757,7 +909,7 @@ fun ChatScreen(
                                 )
                                 ToolbarIcon(
                                     icon = Icons.Default.CenterFocusStrong,
-                                    label = if (readingScreen) "读取中" else "识屏",
+                                    label = "",
                                     active = pendingScreenContext != null,
                                     contentDescription = "识屏：读取当前屏幕文字作为资料",
                                     onClick = { readScreenForContext() }
@@ -800,6 +952,7 @@ fun ChatScreen(
                 }
             }
         }
+    }
     }
 
     // ── 弹窗 ────────────────────────────────────────────────────────────
@@ -906,6 +1059,35 @@ fun ChatScreen(
                     ) { Text("开启悬浮球") }
                 }
             } else null
+        )
+    }
+
+    if (showNameDialog) {
+        var nameInput by remember { mutableStateOf(userName) }
+        AlertDialog(
+            onDismissRequest = { showNameDialog = false },
+            title = { Text("设置称呼") },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("你的名字") },
+                    placeholder = { Text("怎么称呼你（可选）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        settingsViewModel.setUserName(nameInput.trim())
+                        showNameDialog = false
+                    }
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNameDialog = false }) { Text("取消") }
+            }
         )
     }
 
@@ -1227,7 +1409,7 @@ private fun modelDotColor(status: ChatViewModel.ModelStatus?): Color = when {
 @Composable
 private fun ToolbarIcon(
     icon: ImageVector,
-    label: String,
+    label: String = "",
     active: Boolean,
     contentDescription: String,
     onClick: () -> Unit,
@@ -1239,7 +1421,7 @@ private fun ToolbarIcon(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 5.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = if (label.isBlank()) 6.dp else 4.dp)
     ) {
         Icon(
             icon,
@@ -1247,13 +1429,39 @@ private fun ToolbarIcon(
             tint = tint,
             modifier = Modifier.size(21.dp)
         )
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
-            color = tint,
-            maxLines = 1
+        if (label.isNotBlank()) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                color = tint,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(21.dp)
         )
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -1262,8 +1470,7 @@ private fun AttachmentChip(
     icon: ImageVector,
     label: String,
     onRemove: () -> Unit
-) {
-    Surface(
+) {    Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.secondaryContainer
     ) {
@@ -1443,27 +1650,10 @@ private fun EmptyChatState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 72.dp, start = 8.dp, end = 8.dp),
+            .padding(top = 56.dp, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF0F1326), Color(0xFF1E1B4B), Color(0xFF3B2E7E))
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_launcher_foreground),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
         Text(
             if (overlayActive) "直接输入，或在任意应用点悬浮球唤起我。"
             else "直接输入，问 CellClaw 任何问题。",

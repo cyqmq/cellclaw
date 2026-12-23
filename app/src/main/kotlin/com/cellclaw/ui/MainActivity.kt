@@ -10,24 +10,41 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.cellclaw.config.AppConfig
+import com.cellclaw.BuildConfig
 import com.cellclaw.provider.ProviderManager
 import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
@@ -119,6 +136,8 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToApprovals = { navController.navigate("approvals") },
                                 onNavigateToModels = { navController.navigate("model_settings") },
                                 onNavigateToHistory = { navController.navigate("history") },
+                                onNavigateToAbout = { navController.navigate("about") },
+                                versionName = BuildConfig.VERSION_NAME,
                                 initialMessage = pendingMessage
                             )
                         }
@@ -243,7 +262,33 @@ class MainActivity : ComponentActivity() {
                             AlertDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
                                 title = { Text("发现新版本 v${s.info.version}") },
-                                text = { Text("新版本已发布。可在应用内后台下载并直接安装，不再跳转浏览器。") },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        s.info.publishedAt?.takeIf { it.isNotBlank() }?.let { date ->
+                                            Text(
+                                                "发布时间：${formatReleaseDate(date)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        changelogLines(s.info.body)?.let { lines ->
+                                            Text(
+                                                "更新内容",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                lines.forEach { line ->
+                                                    Text("•  $line", style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                        }
+                                        UpdateApkCard(
+                                            fileName = s.info.assetName ?: "CellClaw-v${s.info.version}.apk",
+                                            size = s.info.assetSize
+                                        )
+                                    }
+                                },
                                 confirmButton = {
                                     TextButton(onClick = {
                                         dismissedUpdateKey = dialogKey
@@ -375,4 +420,73 @@ class MainActivity : ComponentActivity() {
         }
         startForegroundService(intent)
     }
+}
+
+/** 更新弹窗里的 APK 下载卡片：文件名 + 大小。 */
+@Composable
+private fun UpdateApkCard(fileName: String, size: Long) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                fileName,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            val sizeText = formatFileSize(size)
+            if (sizeText.isNotEmpty()) {
+                Text(
+                    sizeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    return when {
+        bytes >= mb -> String.format("%.1f MB", bytes / mb)
+        bytes >= kb -> String.format("%.0f KB", bytes / kb)
+        else -> "$bytes B"
+    }
+}
+
+/** GitHub ISO 时间（2026-12-23T10:00:00Z）→ 2026年12月23日。 */
+private fun formatReleaseDate(iso: String): String {
+    val date = iso.take(10)
+    val parts = date.split("-")
+    if (parts.size == 3) {
+        val y = parts[0].toIntOrNull()
+        val m = parts[1].toIntOrNull()
+        val d = parts[2].toIntOrNull()
+        if (y != null && m != null && d != null) return "${y}年${m}月${d}日"
+    }
+    return date
+}
+
+/** 从 Release body 提取更新要点（去 markdown 标记，最多 8 条）。 */
+private fun changelogLines(body: String?): List<String>? {
+    if (body.isNullOrBlank()) return null
+    val lines = body.lines()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .map { it.removePrefix("-").removePrefix("*").trim().trimStart('*', '-', ' ', '\t') }
+        .filter { it.isNotBlank() }
+        .take(8)
+    return lines.takeIf { it.isNotEmpty() }
 }

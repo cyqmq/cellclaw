@@ -38,7 +38,11 @@ class UpdateChecker @Inject constructor(
         val version: String,
         val tag: String,
         val releaseUrl: String,
-        val apkUrl: String?
+        val apkUrl: String?,
+        val publishedAt: String? = null,
+        val body: String? = null,
+        val assetName: String? = null,
+        val assetSize: Long = 0L
     )
 
     /** 获取最新 Release，失败或版本号不合法返回 null，不会因此打断正常功能。 */
@@ -57,10 +61,20 @@ class UpdateChecker @Inject constructor(
                 val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
                 val version = parseVersion(tag) ?: return@runCatching null
                 val html = obj["html_url"]?.jsonPrimitive?.contentOrNull ?: ""
-                val apk = obj["assets"]?.jsonArray?.firstOrNull {
+                val apkAsset = obj["assets"]?.jsonArray?.firstOrNull {
                     it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.endsWith(".apk") == true
-                }?.jsonObject?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
-                UpdateInfo(version, tag, html, apk)
+                }?.jsonObject
+                val apk = apkAsset?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+                UpdateInfo(
+                    version = version,
+                    tag = tag,
+                    releaseUrl = html,
+                    apkUrl = apk,
+                    publishedAt = obj["published_at"]?.jsonPrimitive?.contentOrNull,
+                    body = obj["body"]?.jsonPrimitive?.contentOrNull,
+                    assetName = apkAsset?.get("name")?.jsonPrimitive?.contentOrNull,
+                    assetSize = apkAsset?.get("size")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                )
             }
         }.getOrNull()
     }

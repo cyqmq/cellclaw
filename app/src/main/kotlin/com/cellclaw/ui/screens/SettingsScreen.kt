@@ -62,7 +62,6 @@ fun SettingsScreen(
     modelViewModel: ModelViewModel = hiltViewModel()
 ) {
     val permissionProfile by viewModel.permissionProfile.collectAsState()
-    val userName by viewModel.userName.collectAsState()
     val autoStartOnBoot by viewModel.autoStartOnBoot.collectAsState()
     val voiceEnabled by viewModel.voiceEnabled.collectAsState()
     val autoSpeakResponses by viewModel.autoSpeakResponses.collectAsState()
@@ -256,7 +255,12 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (overlayEnabled && overlayGranted)
+                            MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 ) {
                     Icon(
                         Icons.Default.Tune,
@@ -264,7 +268,10 @@ fun SettingsScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("自定义悬浮球外观、大小与默认形态")
+                    Text(
+                        if (overlayEnabled && overlayGranted) "自定义悬浮球外观、大小与默认形态"
+                        else "自定义悬浮球外观（开启后生效）"
+                    )
                 }
                 SettingSwitchRow(
                     label = "通知栏提问",
@@ -353,7 +360,7 @@ fun SettingsScreen(
                         Column {
                             Text("高级 / 开发者", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "用户名等专家选项",
+                                "调试日志、实验能力与开发配置",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -367,19 +374,11 @@ fun SettingsScreen(
                     if (advancedExpanded) {
                         HorizontalDivider()
                         Column(modifier = Modifier.padding(16.dp)) {
-                            var nameInput by remember { mutableStateOf(userName) }
-                            OutlinedTextField(
-                                value = nameInput,
-                                onValueChange = { nameInput = it },
-                                label = { Text("你的名字") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
+                            Text(
+                                "开发者选项与调试能力将在这里逐步开放。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (nameInput != userName) {
-                                TextButton(onClick = { viewModel.setUserName(nameInput) }) {
-                                    Text("保存")
-                                }
-                            }
                         }
                     }
                 }

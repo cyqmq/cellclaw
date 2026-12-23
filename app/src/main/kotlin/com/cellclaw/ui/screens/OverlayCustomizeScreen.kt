@@ -205,7 +205,7 @@ fun OverlayCustomizeScreen(
                                 fontSize = 8.sp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(9.dp))
-                                    .background(Color(0xFF4F46E5))
+                                    .background(Color(0xFF4E57B0))
                                     .padding(horizontal = 7.dp, vertical = 4.dp)
                             )
                         }
@@ -259,7 +259,7 @@ fun OverlayCustomizeScreen(
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    listOf(Color(0xFF6366F1), Color(0xFF4F46E5))
+                                    listOf(Color(0xFF5A63C0), Color(0xFF4E57B0))
                                 )
                             ),
                         contentAlignment = Alignment.Center
