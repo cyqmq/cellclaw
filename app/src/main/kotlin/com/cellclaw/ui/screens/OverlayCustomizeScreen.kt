@@ -65,6 +65,7 @@ fun OverlayCustomizeScreen(
 
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var awaitingGrant by rememberSaveable { mutableStateOf(false) }
+    val overlayOn = overlayEnabled && overlayGranted
 
     fun applyToRunningOverlay() {
         if (viewModel.overlayEnabled.value && Settings.canDrawOverlays(context)) {
@@ -123,7 +124,7 @@ fun OverlayCustomizeScreen(
         ) {
             ClawTopBar(
                 title = "悬浮窗",
-                subtitle = "悬浮球 · 迷你工作台",
+                subtitle = "悬浮球 · 小窗",
                 onBack = onBack,
                 actions = {
                     ClawIconButton(
@@ -144,7 +145,7 @@ fun OverlayCustomizeScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // ── 实时预览 ────────────────────────────────────────────
+                // ── 效果示意 ─────────────────────────────────────────────
                 OverlayPreview(
                     opacity = opacity,
                     panelWidthDp = panelWidthDp,
@@ -154,33 +155,29 @@ fun OverlayCustomizeScreen(
                         .padding(top = 4.dp)
                 )
                 Text(
-                    "预览：收起时是屏幕边缘的悬浮球，点开是迷你工作台；展开后悬浮球自动隐藏，避免和窗口抢位置。",
+                    "示意图：收起是贴边悬浮球，点开是小窗。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
 
-                // ── 启用开关 ────────────────────────────────────────────
+                // ── 启用开关（唯一主动作：点开关 → 按需触发系统授权）──────
                 ClawCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(28.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (overlayEnabled && !overlayGranted) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                        else Color.Transparent
-                    ),
                     contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
                     ClawToggleRow(
                         icon = Icons.Rounded.PictureInPictureAlt,
                         title = "启用悬浮球",
                         subtitle = when {
-                            overlayEnabled && overlayGranted -> "已开启：在其他应用上层显示悬浮球与迷你工作台"
-                            overlayEnabled && !overlayGranted -> "缺少悬浮球所需权限，点击下方去授权"
-                            else -> "不离开当前应用，点悬浮球直接问；可拖动、贴边隐藏。"
+                            overlayOn -> "已开启：在其他应用上层显示悬浮球与小窗"
+                            overlayEnabled && !overlayGranted -> "还需要系统授权「显示在其他应用的上层」，点开关去授权"
+                            overlayGranted -> "点开关启用；在其他应用里也能随时提问"
+                            else -> "点开关会先跳转系统授权，允许「显示在其他应用的上层」即可"
                         },
-                        checked = overlayEnabled && overlayGranted,
+                        checked = overlayOn,
                         onCheckedChange = { checked ->
                             if (checked) {
                                 if (Settings.canDrawOverlays(context)) {
@@ -193,34 +190,30 @@ fun OverlayCustomizeScreen(
                                 context.stopService(Intent(context, OverlayService::class.java))
                             }
                         },
-                        tint = if (overlayEnabled && !overlayGranted) MaterialTheme.colorScheme.error
+                        tint = if (overlayEnabled && !overlayGranted) MaterialTheme.colorScheme.tertiary
                         else MaterialTheme.colorScheme.primary,
-                        showDivider = !overlayGranted
+                        showDivider = false
                     )
-                    if (!overlayGranted) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            ClawTonalButton(
-                                text = "去开启「显示在其他应用的上层」",
-                                onClick = { requestOverlayPermission() },
-                                icon = Icons.Rounded.OpenInNew,
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
                 }
 
-                // ── 透明度 & 小窗宽度 ───────────────────────────────────
+                // ── 不透明度 & 小窗大小（启用后可调）──────────────────────
                 ClawCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(28.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
                 ) {
+                    if (!overlayOn) {
+                        Text(
+                            "先打开上方「启用悬浮球」，再调大小和不透明度。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                     SliderHeader(
                         icon = Icons.Rounded.Opacity,
-                        title = "透明度",
+                        title = "不透明度",
                         valueLabel = "${(opacity * 100).toInt()}%"
                     )
                     ClawSlider(
@@ -228,10 +221,11 @@ fun OverlayCustomizeScreen(
                         onValueChange = { viewModel.setOverlayOpacity(it) },
                         valueRange = 0.55f..1f,
                         onValueChangeFinished = { applyToRunningOverlay() },
+                        enabled = overlayOn,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                     Text(
-                        "越低越不挡屏幕内容；悬浮球与工作台同时生效。",
+                        "数值越低越透明、越不挡屏幕；越高越清晰。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -241,20 +235,26 @@ fun OverlayCustomizeScreen(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                     )
 
+                    val widthLabel = when {
+                        panelWidthDp < 290 -> "小"
+                        panelWidthDp < 340 -> "中"
+                        else -> "大"
+                    }
                     SliderHeader(
                         icon = Icons.Rounded.AspectRatio,
-                        title = "小窗宽度",
-                        valueLabel = "$panelWidthDp dp"
+                        title = "小窗大小",
+                        valueLabel = widthLabel
                     )
                     ClawSlider(
                         value = panelWidthDp.toFloat(),
                         onValueChange = { viewModel.setOverlayPanelWidthDp(it.toInt()) },
                         valueRange = 248f..380f,
                         onValueChangeFinished = { applyToRunningOverlay() },
+                        enabled = overlayOn,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                     Text(
-                        "展开后的迷你工作台宽度；也可以直接在小窗右下角拖拽调整。",
+                        "小窗展开后的宽度；也可以在小窗右下角拖拽调整。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -264,8 +264,8 @@ fun OverlayCustomizeScreen(
                 ClawGroupCard {
                     ClawToggleRow(
                         icon = Icons.Rounded.Fullscreen,
-                        title = "默认展开迷你工作台",
-                        subtitle = "开启后启动即展开小窗；关闭则先显示悬浮球，点一下再展开",
+                        title = "启动时直接展开小窗",
+                        subtitle = "开启后一启动就显示小窗；关闭则先显示悬浮球，点一下再展开",
                         checked = startExpanded,
                         onCheckedChange = {
                             viewModel.setOverlayStartExpanded(it)
@@ -275,8 +275,8 @@ fun OverlayCustomizeScreen(
                     )
                     ClawToggleRow(
                         icon = Icons.Rounded.SwapHoriz,
-                        title = "拖动后自动贴边",
-                        subtitle = "松手时吸附到左右屏幕边缘，不挡内容；关闭则记住任意拖动位置",
+                        title = "松手自动贴边",
+                        subtitle = "拖到松手时吸附到屏幕左右边缘；关闭则停在松手位置",
                         checked = edgeSnap,
                         onCheckedChange = {
                             viewModel.setOverlayEdgeSnap(it)
@@ -297,12 +297,6 @@ fun OverlayCustomizeScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "直接拖悬浮球可移动；展开小窗后可拖顶栏移动、拖右下角调整宽度，位置与大小都会记住。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 Spacer(Modifier.height(bottomInset + 16.dp))
             }
@@ -462,7 +456,10 @@ private fun OverlayPreview(
                     Text("×", color = primary, fontSize = 12.sp)
                 }
                 Text(
-                    if (startExpanded) "启动时直接展开 · 空闲 · 随时可问" else "空闲 · 随时可问",
+                    when {
+                        startExpanded -> "启动时直接展开 · 待命"
+                        else -> "待命 · 随时可问"
+                    },
                     color = Color(0xFF8395A1),
                     fontSize = 8.sp,
                     modifier = Modifier.padding(top = 1.dp, bottom = 7.dp)
@@ -549,7 +546,7 @@ private fun OverlayPreview(
                 )
             }
 
-            // 实时预览角标
+            // 示意预览角标
             Surface(
                 shape = CircleShape,
                 color = Color(0xCC0B1015),
@@ -569,7 +566,7 @@ private fun OverlayPreview(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        "实时预览",
+                        "示意预览",
                         color = Color(0xFFDCE6EC),
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Medium

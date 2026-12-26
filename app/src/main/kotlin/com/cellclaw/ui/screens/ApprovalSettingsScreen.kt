@@ -59,6 +59,7 @@ fun ApprovalSettingsScreen(
     var expandedGroups by remember { mutableStateOf(setOf<ToolCategory>()) }
     var menuFor by remember { mutableStateOf<ToolCategory?>(null) }
     var pendingProfile by remember { mutableStateOf<PermissionProfile?>(null) }
+    var confirmHighRisk by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
     val baseline = remember(permissionProfile) { AutonomyPolicy.baseline(permissionProfile) }
@@ -89,8 +90,8 @@ fun ApprovalSettingsScreen(
                 .statusBarsPadding()
         ) {
             ClawTopBar(
-                title = "权限与工具审批",
-                subtitle = if (customizedCount > 0) "已微调 $customizedCount 项" else "权限模式 · 工具策略",
+                title = "权限与操作确认",
+                subtitle = if (customizedCount > 0) "已微调 $customizedCount 项" else "权限模式 · 确认规则",
                 onBack = onBack
             )
 
@@ -150,11 +151,59 @@ fun ApprovalSettingsScreen(
                     }
                 }
 
+                // ── 全自动风险提示 + 一键撤回 ─────────────────────────────
+                if (permissionProfile == PermissionProfile.FULL_AUTO) {
+                    item(key = "full_auto_warning") {
+                        ClawCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(26.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                            ),
+                            contentPadding = PaddingValues(16.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                ClawIconBadge(
+                                    icon = Icons.Rounded.WarningAmber,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    container = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                    size = 40.dp,
+                                    iconSize = 20.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "当前是「全自动」，所有操作都会直接执行",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        "包括读取通知、读取屏幕、发送消息和修改设置，都不会先问你。不放心可以马上改回平衡。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            ClawTonalButton(
+                                text = "改回「平衡」（推荐）",
+                                onClick = { viewModel.setPermissionProfile(PermissionProfile.BALANCED, backupCurrent = true) },
+                                icon = Icons.Rounded.Shield,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
                 // ── 权限模式选择 ─────────────────────────────────────────
                 item(key = "mode_header") {
                     ClawSectionHeader(
                         title = "权限模式",
-                        subtitle = "选择整体自主程度，可再逐个工具微调"
+                        subtitle = "选择整体自主程度，可再逐个操作微调"
                     )
                 }
                 items(PermissionProfile.entries, key = { "profile_${it.name}" }) { profile ->
@@ -164,8 +213,11 @@ fun ApprovalSettingsScreen(
                         active = isActive,
                         onClick = {
                             if (!isActive) {
-                                if (customizedCount > 0) pendingProfile = profile
-                                else viewModel.setPermissionProfile(profile)
+                                when {
+                                    profile == PermissionProfile.FULL_AUTO -> confirmHighRisk = true
+                                    customizedCount > 0 -> pendingProfile = profile
+                                    else -> viewModel.setPermissionProfile(profile)
+                                }
                             }
                         }
                     )
@@ -236,7 +288,7 @@ fun ApprovalSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "工具审批策略",
+                                "操作确认策略",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
@@ -379,6 +431,31 @@ fun ApprovalSettingsScreen(
         }
     }
 
+    // ── 开启全自动前的二次确认 ────────────────────────────────────────
+    if (confirmHighRisk) {
+        ClawDialog(
+            onDismissRequest = { confirmHighRisk = false },
+            icon = Icons.Rounded.WarningAmber,
+            iconTint = MaterialTheme.colorScheme.error,
+            title = "开启「全自动」？",
+            confirmLabel = "我了解风险，开启",
+            confirmContainerColor = MaterialTheme.colorScheme.error,
+            confirmContentColor = MaterialTheme.colorScheme.onError,
+            onConfirm = {
+                confirmHighRisk = false
+                if (customizedCount > 0) pendingProfile = PermissionProfile.FULL_AUTO
+                else viewModel.setPermissionProfile(PermissionProfile.FULL_AUTO)
+            },
+            dismissLabel = "取消",
+            text = {
+                Text(
+                    "全自动会跳过所有操作确认：读取通知、读取屏幕、发送消息、修改设置等都可能直接执行，不会先问你。\n\n开启后可以随时在这里一键改回「平衡」。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        )
+    }
+
     // ── 切换权限模式确认（备份 / 直接切换 / 取消）──────────────────────
     pendingProfile?.let { target ->
         AlertDialog(
@@ -482,9 +559,9 @@ private fun ProfileModeCard(
 ) {
     val (icon, tint, container) = when (profile) {
         PermissionProfile.FULL_AUTO -> Triple(
-            Icons.Rounded.Bolt,
-            MaterialTheme.colorScheme.tertiary,
-            MaterialTheme.colorScheme.tertiaryContainer
+            Icons.Rounded.WarningAmber,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer
         )
         PermissionProfile.BALANCED -> Triple(
             Icons.Rounded.Balance,
@@ -517,12 +594,33 @@ private fun ProfileModeCard(
             ClawIconBadge(icon = icon, tint = tint, container = container, size = 44.dp, iconSize = 22.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    profile.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        profile.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                    )
+                    when (profile) {
+                        PermissionProfile.FULL_AUTO -> {
+                            Spacer(Modifier.width(8.dp))
+                            ClawTag(
+                                text = "高风险",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        PermissionProfile.BALANCED -> {
+                            Spacer(Modifier.width(8.dp))
+                            ClawTag(
+                                text = "推荐",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     profile.description,

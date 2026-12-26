@@ -133,7 +133,7 @@ class CellClawTileService : TileService() {
                 }
                 AgentState.WAITING_APPROVAL -> {
                     tile.state = Tile.STATE_ACTIVE
-                    tile.label = "审批中"
+                    tile.label = "等待确认"
                 }
                 AgentState.PAUSED -> {
                     tile.state = Tile.STATE_INACTIVE

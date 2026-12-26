@@ -301,7 +301,7 @@ class OverlayService : Service() {
             background = roundedBg(stateColor(AgentState.IDLE), 50f, 0.92f, Color.WHITE, 1f)
             setPadding(dp(11), dp(11), dp(11), dp(11))
             setColorFilter(Color.WHITE)
-            contentDescription = "CellClaw 悬浮球：点一下展开迷你工作台，拖动可移动"
+            contentDescription = "CellClaw 悬浮球：点一下展开小窗，拖动可移动"
         }
 
         val savedX = appConfig.overlayX
@@ -746,7 +746,7 @@ class OverlayService : Service() {
         }
         val resizeHotspot = View(this).apply {
             layoutParams = FrameLayout.LayoutParams(dp(40), dp(18), Gravity.END or Gravity.BOTTOM)
-            contentDescription = "拖拽调整工作台宽度"
+            contentDescription = "拖拽调整小窗宽度"
             isClickable = true
         }
         var resizeStartX = 0f
@@ -1630,7 +1630,7 @@ class OverlayService : Service() {
         )
         return NotificationCompat.Builder(this, CellClawApp.CHANNEL_SERVICE)
             .setContentTitle("CellClaw 悬浮球已开启")
-            .setContentText("点悬浮球展开迷你工作台，拖动可移开")
+            .setContentText("点悬浮球展开小窗，拖动可移开")
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(android.graphics.Color.parseColor("#A9DCE8"))
             .setColorized(false)

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">CellClaw</string>
     <string name="notification_channel_service">CellClaw 后台服务与通知栏提问</string>
-    <string name="notification_channel_approvals">操作审批</string>
+    <string name="notification_channel_approvals">操作确认</string>
     <string name="notification_channel_alerts">提醒与结果</string>
     <string name="notification_channel_wake_word">唤醒词检测</string>
 </resources>

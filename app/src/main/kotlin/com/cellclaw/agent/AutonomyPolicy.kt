@@ -6,15 +6,15 @@ import javax.inject.Singleton
 enum class PermissionProfile(val displayName: String, val description: String) {
     FULL_AUTO(
         "全自动",
-        "所有操作自动批准，零打扰。"
+        "所有操作自动放行、不再询问。方便但风险最高，只建议在完全信任时使用。"
     ),
     BALANCED(
         "平衡",
-        "读取自动批准，发送和写入先询问。"
+        "读取自动放行；发送、删除、修改等敏感操作先问你。"
     ),
     CAUTIOUS(
         "谨慎",
-        "仅基础读取自动批准，其余都先询问。"
+        "除基础读取外，其余操作都先问你。"
     )
 }
 
@@ -24,7 +24,7 @@ class AutonomyPolicy @Inject constructor() {
     private val policies = mutableMapOf<String, ToolApprovalPolicy>()
 
     init {
-        applyProfile(PermissionProfile.FULL_AUTO)
+        applyProfile(PermissionProfile.BALANCED)
     }
 
     fun applyProfile(profile: PermissionProfile) {
@@ -37,7 +37,7 @@ class AutonomyPolicy @Inject constructor() {
         for (tool in allTools) {
             restored[tool]?.let { policies[tool] = it }
         }
-        if (policies.isEmpty()) applyProfile(PermissionProfile.FULL_AUTO)
+        if (policies.isEmpty()) applyProfile(PermissionProfile.BALANCED)
     }
 
     fun getPolicy(toolName: String): ToolApprovalPolicy {

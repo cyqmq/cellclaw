@@ -25,7 +25,7 @@ class SettingsViewModel @Inject constructor(
 
     private val _permissionProfile = MutableStateFlow(
         try { PermissionProfile.valueOf(appConfig.permissionProfile) }
-        catch (_: Exception) { PermissionProfile.FULL_AUTO }
+        catch (_: Exception) { PermissionProfile.BALANCED }
     )
     val permissionProfile: StateFlow<PermissionProfile> = _permissionProfile.asStateFlow()
 

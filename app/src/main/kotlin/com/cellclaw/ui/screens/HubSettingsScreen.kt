@@ -2,6 +2,7 @@ package com.cellclaw.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -20,15 +21,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.core.content.ContextCompat
 import com.cellclaw.BuildConfig
+import com.cellclaw.agent.PermissionProfile
 import com.cellclaw.model.ProviderPresets
+import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccent
+import com.cellclaw.ui.theme.ClawAccents
 import com.cellclaw.ui.theme.ThemeModeHolder
+import com.cellclaw.ui.theme.StatusPending
+import com.cellclaw.ui.theme.modelStatusColor
+import com.cellclaw.ui.theme.modelStatusLabel
 import com.cellclaw.ui.viewmodel.ModelViewModel
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 
@@ -55,6 +68,7 @@ fun HubSettingsScreen(
     modelViewModel: ModelViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val themeMode by viewModel.themeMode.collectAsState()
     val accentId by ThemeModeHolder.accent.collectAsState()
     val notificationReplyEnabled by viewModel.notificationReplyEnabled.collectAsState()
@@ -63,11 +77,46 @@ fun HubSettingsScreen(
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
     val activeModel = modelList.find { it.id == activeModelId }
-    val overlayGranted = remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var awaitingOverlayGrant by remember { mutableStateOf(false) }
+
+    fun enableOverlay() {
+        viewModel.setOverlayEnabled(true)
+        runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, OverlayService::class.java))
+        }
+    }
+
+    fun requestOverlayPermission() {
+        awaitingOverlayGrant = true
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayGranted = Settings.canDrawOverlays(context)
+                modelViewModel.refresh()
+                if (awaitingOverlayGrant && overlayGranted) {
+                    awaitingOverlayGrant = false
+                    enableOverlay()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         modelViewModel.refresh()
-        overlayGranted.value = Settings.canDrawOverlays(context)
+        overlayGranted = Settings.canDrawOverlays(context)
     }
 
     Box(
@@ -97,7 +146,7 @@ fun HubSettingsScreen(
                 )
                 ClawIconButton(
                     icon = Icons.Rounded.Tune,
-                    contentDescription = "完整设置",
+                    contentDescription = "完整设置（主题色、权限与备份）",
                     onClick = onOpenFullSettings
                 )
             }
@@ -109,6 +158,101 @@ fun HubSettingsScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
+                // ── AI 模型（主入口置顶）────────────────────────────────
+                ShadeSectionLabel("AI 模型")
+                val activeStatus = activeModel?.let { modelViewModel.statusOf(it) }
+                val modelStatusColorValue = modelStatusColor(activeStatus)
+                ClawHeroCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    gradient = ClawAccents.gradientHero,
+                    shape = RoundedCornerShape(30.dp),
+                    onClick = onOpenModels,
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (activeModel != null) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White.copy(alpha = 0.94f)
+                            ) {
+                                Box(Modifier.padding(4.dp)) {
+                                    ModelAvatar(
+                                        providerType = activeModel.providerType,
+                                        fallbackText = activeModel.title,
+                                        size = 42.dp
+                                    )
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color.White.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Memory,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "我的模型",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.82f)
+                            )
+                            Text(
+                                text = activeModel?.title ?: "还没有连接模型",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (activeModel != null) modelStatusColorValue else Color.White.copy(alpha = 0.6f))
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = activeModel?.let {
+                                        val provider = ProviderPresets.byType(it.providerType)?.shortName ?: it.providerType
+                                        "$provider · ${modelStatusLabel(activeStatus)}"
+                                    } ?: "点这里连接 AI 模型",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                ClawGroupCard {
+                    ClawSettingRow(
+                        icon = Icons.Rounded.RocketLaunch,
+                        title = "快速入门",
+                        subtitle = "一步步配置服务商与模型",
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        container = MaterialTheme.colorScheme.tertiaryContainer,
+                        onClick = onOpenQuickStart,
+                        showDivider = false
+                    )
+                }
+
                 // ── 外观与主题 ──────────────────────────────────────────
                 ShadeSectionLabel("外观与主题")
                 ClawCard(
@@ -210,38 +354,51 @@ fun HubSettingsScreen(
 
                 // ── 助手与通知 ──────────────────────────────────────────
                 ShadeSectionLabel("助手与通知")
+                val overlayOn = overlayEnabled && overlayGranted
+                val profileSubtitle = when (permissionProfile) {
+                    PermissionProfile.FULL_AUTO -> "当前：全自动 · 所有操作自动放行（高风险）"
+                    else -> "当前：${permissionProfile.displayName} · ${permissionProfile.description}"
+                }
                 ClawGroupCard {
                     ClawToggleRow(
                         icon = Icons.Rounded.NotificationsActive,
                         title = "通知栏提问",
-                        subtitle = "通知栏常驻，直接输入问题与看回复",
+                        subtitle = "在通知栏直接输入问题、查看回复",
                         checked = notificationReplyEnabled,
                         onCheckedChange = { viewModel.setNotificationReplyEnabled(it) },
                         tint = MaterialTheme.colorScheme.primary
                     )
-                    ClawSettingRow(
+                    ClawToggleRow(
                         icon = Icons.Rounded.PictureInPictureAlt,
-                        title = "悬浮窗",
-                        subtitle = if (overlayEnabled && overlayGranted.value) "已开启 · 悬浮球与迷你工作台"
-                        else "悬浮球、迷你工作台与实时预览",
+                        title = "悬浮球",
+                        subtitle = when {
+                            overlayOn -> "已开启：在其他应用上层显示"
+                            overlayEnabled && !overlayGranted -> "需要系统授权「显示在其他应用的上层」"
+                            else -> "点开关启用，会先跳转系统授权"
+                        },
+                        checked = overlayOn,
+                        onCheckedChange = { checked ->
+                            if (checked) {
+                                if (Settings.canDrawOverlays(context)) enableOverlay()
+                                else requestOverlayPermission()
+                            } else {
+                                viewModel.setOverlayEnabled(false)
+                                context.stopService(Intent(context, OverlayService::class.java))
+                            }
+                        },
+                        tint = if (overlayEnabled && !overlayGranted) StatusPending else MaterialTheme.colorScheme.secondary
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "悬浮球外观与位置",
+                        subtitle = "大小、不透明度、默认展开、贴边",
                         tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenOverlay,
-                        trailing = {
-                            ClawTag(
-                                text = if (overlayEnabled && overlayGranted.value) "已开启" else "未开启",
-                                containerColor = if (overlayEnabled && overlayGranted.value)
-                                    MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = if (overlayEnabled && overlayGranted.value)
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        onClick = onOpenOverlay
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.Notifications,
                         title = "通知使用权",
-                        subtitle = "允许 CellClaw 读取通知并整理成待办、摘要",
+                        subtitle = "仅在本机读取最近通知用于整理；你提问或触发规则时，相关内容才会发给你配置的 AI 服务商",
                         tint = MaterialTheme.colorScheme.secondary,
                         onClick = { openShadeSystemPage(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
                     )
@@ -249,31 +406,31 @@ fun HubSettingsScreen(
                         icon = Icons.Rounded.Mic,
                         title = "唤醒词与语音",
                         subtitle = "语音输入、自动朗读与唤醒词「CellClaw」",
+                        tint = MaterialTheme.colorScheme.secondary,
                         onClick = onOpenVoice
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.Shield,
-                        title = "权限模式与工具审批",
-                        subtitle = "当前模式：${permissionProfile.displayName} · ${permissionProfile.description}",
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = onOpenApprovals
+                        title = "权限模式与操作确认",
+                        subtitle = profileSubtitle,
+                        tint = if (permissionProfile == PermissionProfile.FULL_AUTO) StatusPending else MaterialTheme.colorScheme.primary,
+                        onClick = onOpenApprovals,
+                        trailing = if (permissionProfile == PermissionProfile.FULL_AUTO) {
+                            {
+                                ClawTag(
+                                    text = "高风险",
+                                    containerColor = StatusPending.copy(alpha = 0.16f),
+                                    contentColor = StatusPending
+                                )
+                            }
+                        } else null
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.AutoAwesome,
                         title = "技能",
                         subtitle = "用日常中文描述想让助手替你完成的事",
                         tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenSkills
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Memory,
-                        title = "我的模型",
-                        subtitle = activeModel?.let {
-                            val provider = ProviderPresets.byType(it.providerType)?.displayName ?: it.providerType
-                            "${it.title} · $provider"
-                        } ?: "尚未选择模型 · 点此添加",
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = onOpenModels,
+                        onClick = onOpenSkills,
                         showDivider = false
                     )
                 }
@@ -302,13 +459,6 @@ fun HubSettingsScreen(
                         onClick = onOpenDataSettings
                     )
                     ClawSettingRow(
-                        icon = Icons.Rounded.RocketLaunch,
-                        title = "快速入门",
-                        subtitle = "一步步配服务商与模型",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenQuickStart
-                    )
-                    ClawSettingRow(
                         icon = Icons.Rounded.Info,
                         title = "关于 CellClaw",
                         subtitle = "版本、项目主页、开源协议",
@@ -318,13 +468,8 @@ fun HubSettingsScreen(
                     )
                 }
 
-                Spacer(Modifier.height(16.dp))
-                ClawOutlinedButton(
-                    text = "全部选项与高级设置",
-                    onClick = onOpenFullSettings,
-                    icon = Icons.Rounded.Tune,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 给底部悬浮导航留出完整空间，避免末尾内容被遮住半截
+                Spacer(Modifier.height(bottomInset + 24.dp))
 
                 Text(
                     text = "CellClaw v${BuildConfig.VERSION_NAME} · Shade 设计",
@@ -333,7 +478,7 @@ fun HubSettingsScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 16.dp, bottom = bottomInset + 8.dp)
+                        .padding(bottom = 12.dp)
                 )
             }
         }
@@ -355,13 +500,13 @@ private fun AccentSwatch(
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
+                .size(56.dp)
                 .clip(CircleShape)
                 .background(accent.swatch)
                 .then(
                     if (selected) Modifier.border(
-                        2.dp,
-                        MaterialTheme.colorScheme.background,
+                        3.dp,
+                        MaterialTheme.colorScheme.primary,
                         CircleShape
                     ) else Modifier.border(
                         1.dp,
@@ -392,7 +537,8 @@ private fun AccentSwatch(
         Text(
             text = accent.label,
             style = MaterialTheme.typography.bodySmall,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

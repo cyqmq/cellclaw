@@ -13,6 +13,22 @@ class AppConfig @Inject constructor(
     private val prefs: SharedPreferences =
         context.getSharedPreferences("cellclaw_config", Context.MODE_PRIVATE)
 
+    init {
+        // v0.5.2 安全迁移：旧版本把「全自动」当作隐式默认并可能在引导时写入。
+        // 首次升级时统一回到「平衡」，想用全自动需在「权限与操作确认」里阅读风险提示后主动开启。
+        if (!prefs.getBoolean("permission_profile_safe_default_v052", false)) {
+            val stored = prefs.getString("permission_profile", null)
+            if (stored == null || stored == "FULL_AUTO") {
+                prefs.edit()
+                    .putString("permission_profile", "BALANCED")
+                    .putBoolean("permission_profile_safe_default_v052", true)
+                    .apply()
+            } else {
+                prefs.edit().putBoolean("permission_profile_safe_default_v052", true).apply()
+            }
+        }
+    }
+
     var providerType: String
         get() = prefs.getString("provider_type", "anthropic") ?: "anthropic"
         set(value) = prefs.edit().putString("provider_type", value).apply()
@@ -129,7 +145,7 @@ class AppConfig @Inject constructor(
         set(value) = prefs.edit().putInt("max_iterations", value).apply()
 
     var permissionProfile: String
-        get() = prefs.getString("permission_profile", "FULL_AUTO") ?: "FULL_AUTO"
+        get() = prefs.getString("permission_profile", "BALANCED") ?: "BALANCED"
         set(value) = prefs.edit().putString("permission_profile", value).apply()
 
     var wakeWordEnabled: Boolean

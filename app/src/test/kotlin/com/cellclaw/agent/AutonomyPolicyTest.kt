@@ -24,6 +24,16 @@ class AutonomyPolicyTest {
     }
 
     @Test
+    fun `default profile is balanced not full auto`() {
+        // 首次启动 / 恢复失败时不得默认全自动：写操作必须询问
+        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.send"))
+        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("script.exec"))
+        policy.restore(emptyMap())
+        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.send"))
+        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.read"))
+    }
+
+    @Test
     fun `write operations ask under balanced profile`() {
         policy.applyProfile(PermissionProfile.BALANCED)
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.send"))

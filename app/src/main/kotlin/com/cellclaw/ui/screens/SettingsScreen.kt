@@ -12,9 +12,6 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -281,7 +278,7 @@ fun SettingsScreen(
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        if (overlayEnabled && overlayGranted) "悬浮球运行中" else "悬浮球未开启",
+                                        if (overlayEnabled && overlayGranted) "悬浮球已开启" else "悬浮球未开启",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
@@ -341,6 +338,28 @@ fun SettingsScreen(
                     }
                 }
 
+                // ── 模型与 AI 服务（置顶主入口）──────────────────────────
+                ClawSectionTitle("模型与 AI 服务")
+                ClawGroupCard {
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "我的模型",
+                        subtitle = "添加、编辑、测试连接、设为当前、删除",
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        container = MaterialTheme.colorScheme.tertiaryContainer,
+                        onClick = onOpenModels
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.RocketLaunch,
+                        title = "快速入门",
+                        subtitle = "一步步配置服务商与模型",
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        container = MaterialTheme.colorScheme.tertiaryContainer,
+                        onClick = onOpenQuickStart,
+                        showDivider = false
+                    )
+                }
+
                 // ── 通用设置 ────────────────────────────────────────────
                 ClawSectionTitle("通用设置")
                 ClawGroupCard {
@@ -373,28 +392,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // ── 模型与 AI 服务 ───────────────────────────────────────
-                ClawSectionTitle("模型与 AI 服务")
-                ClawGroupCard {
-                    ClawSettingRow(
-                        icon = Icons.Rounded.RocketLaunch,
-                        title = "快速入门",
-                        subtitle = "一步步配服务商与模型",
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        container = MaterialTheme.colorScheme.tertiaryContainer,
-                        onClick = onOpenQuickStart
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "模型管理（我的模型）",
-                        subtitle = "添加、编辑、测试连接、设为当前、删除",
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        container = MaterialTheme.colorScheme.tertiaryContainer,
-                        onClick = onOpenModels,
-                        showDivider = false
-                    )
-                }
-
                 // ── 设备能力与权限 ───────────────────────────────────────
                 ClawSectionTitle("设备能力与权限")
                 val permissionSubtitle: String
@@ -402,7 +399,7 @@ fun SettingsScreen(
                 val showHighRisk: Boolean
                 when (permissionProfile) {
                     PermissionProfile.FULL_AUTO -> {
-                        permissionSubtitle = "当前模式：全自动 · 所有操作自动批准，建议改为「平衡」"
+                        permissionSubtitle = "当前模式：全自动 · 所有操作自动放行，风险较高，建议改为「平衡」"
                         permissionSubtitleColor = StatusPending
                         showHighRisk = true
                     }
@@ -426,8 +423,9 @@ fun SettingsScreen(
                 ClawGroupCard {
                     ClawSettingRow(
                         icon = Icons.Rounded.PictureInPictureAlt,
-                        title = "悬浮球与迷你工作台",
-                        subtitle = "开关、外观、大小、默认形态、贴边",
+                        title = "悬浮球与小窗",
+                        subtitle = if (overlayEnabled && overlayGranted) "已开启 · 点这里调整外观、大小、默认形态与贴边"
+                        else "未开启 · 点这里去开启并调整外观",
                         tint = MaterialTheme.colorScheme.secondary,
                         container = MaterialTheme.colorScheme.secondaryContainer,
                         onClick = onOpenOverlayCustomize,
@@ -446,7 +444,7 @@ fun SettingsScreen(
                     ClawToggleRow(
                         icon = Icons.Rounded.NotificationsActive,
                         title = "通知栏提问",
-                        subtitle = "通知栏常驻，直接输入问题与看回复",
+                        subtitle = "在通知栏直接输入问题、查看回复",
                         checked = notificationReplyEnabled,
                         onCheckedChange = { enabled ->
                             if (!enabled) {
@@ -478,7 +476,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.RestartAlt,
                         title = "开机自启",
                         subtitle = if (autoStartOnBoot) {
-                            "重启后自动启动后台服务，保持悬浮球与通知栏常驻"
+                            "重启后自动启动后台服务，悬浮球与通知栏提问随即可用"
                         } else {
                             "重启后需打开应用才恢复后台；期间悬浮球与通知栏提问不可用"
                         },
@@ -489,7 +487,7 @@ fun SettingsScreen(
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.Shield,
-                        title = "权限模式与工具审批",
+                        title = "权限模式与操作确认",
                         subtitle = permissionSubtitle,
                         tint = MaterialTheme.colorScheme.secondary,
                         container = MaterialTheme.colorScheme.secondaryContainer,
@@ -537,8 +535,8 @@ fun SettingsScreen(
                     )
                 }
 
-                // ── 关于与调试 ──────────────────────────────────────────
-                ClawSectionTitle("关于与调试")
+                // ── 关于与更新 ──────────────────────────────────────────
+                ClawSectionTitle("关于与更新")
                 ClawGroupCard {
                     ClawSettingRow(
                         icon = Icons.Rounded.Info,
@@ -554,9 +552,9 @@ fun SettingsScreen(
                         subtitle = "手动检查新版本",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         container = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        onClick = onOpenAbout
+                        onClick = onOpenAbout,
+                        showDivider = false
                     )
-                    AdvancedDebugSection()
                 }
 
                 Spacer(Modifier.height(28.dp))
@@ -621,49 +619,6 @@ private fun ThemeModePicker(themeMode: String, onSelect: (String) -> Unit) {
         }
     }
     ClawSoftDivider(modifier = Modifier.padding(horizontal = 16.dp))
-}
-
-@Composable
-private fun AdvancedDebugSection() {
-    var advancedExpanded by remember { mutableStateOf(false) }
-    Column {
-        ClawSettingRow(
-            icon = Icons.Rounded.BugReport,
-            title = "高级 / 开发者",
-            subtitle = "调试日志、实验能力与开发配置",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            container = MaterialTheme.colorScheme.surfaceContainerHighest,
-            onClick = { advancedExpanded = !advancedExpanded },
-            showDivider = advancedExpanded,
-            trailing = {
-                Icon(
-                    if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (advancedExpanded) "收起" else "展开",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        )
-        AnimatedVisibility(
-            visible = advancedExpanded,
-            enter = expandVertically(),
-            exit = shrinkVertically()
-        ) {
-            ClawTonalBox(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 70.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(12.dp)
-            ) {
-                Text(
-                    "开发者选项与 HTTP 请求日志将在后续版本开放。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
 }
 
 private val AccessibilityManager_FeedbackMask = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK

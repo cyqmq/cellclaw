@@ -88,7 +88,6 @@ fun ShadeHomeScreen(
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
     val voiceEnabled by viewModel.voiceEnabled.collectAsState()
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState()
-    val themeMode by viewModel.themeMode.collectAsState()
 
     val messages by chatViewModel.messages.collectAsState()
     val agentState by chatViewModel.agentState.collectAsState()
@@ -96,8 +95,9 @@ fun ShadeHomeScreen(
     val pendingApprovals by chatViewModel.pendingApprovals.collectAsState()
     val modelStatus by chatViewModel.modelStatus.collectAsState()
     val models by chatViewModel.models.collectAsState()
-    // 没有任何已连接模型时（例如首次跳过配置）不把旧版默认服务商当作当前模型展示
-    val modelTagStatus = modelStatus?.takeIf { models.isNotEmpty() || (it.legacy && it.hasUsableKey) }
+    // 没有任何已连接模型时（例如首次跳过配置）不把默认服务商当作当前模型
+    val hasModel = modelStatus?.isReady == true
+    val modelTagStatus = modelStatus?.takeIf { hasModel && (models.isNotEmpty() || (it.legacy && it.hasUsableKey)) }
     val needsModelSetup by chatViewModel.needsModelSetup.collectAsState()
 
     var hasNotificationPermission by remember { mutableStateOf(shadeHasNotificationPermission(context)) }
@@ -269,12 +269,15 @@ fun ShadeHomeScreen(
         return sent
     }
 
-    val darkTheme = when (themeMode) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
+    // 统一状态机：未连接模型 → 未连接；有模型但后台未运行 → 待命；后台常驻 → 后台运行；生成中 → 处理中
+    val assistantStateLabel = when {
+        !hasModel -> "未连接模型"
+        agentState != "idle" -> "处理中"
+        serviceRunning -> "后台运行"
+        else -> "待命"
     }
-    val assistantOnline = serviceRunning
+    val assistantRunning = hasModel && agentState != "idle"
+    val assistantBackground = hasModel && serviceRunning
     val latestMessage = messages.lastOrNull { it.role == "assistant" || it.role == "error" }
     val recentMessages = messages.takeLast(4).reversed()
 
@@ -339,24 +342,30 @@ fun ShadeHomeScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val assistantActive = hasModel && (assistantRunning || assistantBackground)
                         ClawTag(
-                            text = if (assistantOnline) "助手运行中" else "助手未运行",
-                            containerColor = if (assistantOnline) MaterialTheme.colorScheme.primaryContainer
+                            text = assistantStateLabel,
+                            containerColor = if (assistantActive) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = if (assistantOnline) MaterialTheme.colorScheme.onPrimaryContainer
+                            contentColor = if (assistantActive) MaterialTheme.colorScheme.onPrimaryContainer
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            icon = if (assistantOnline) Icons.Rounded.Bolt else Icons.Rounded.PowerSettingsNew
+                            icon = when {
+                                !hasModel -> Icons.Rounded.Key
+                                assistantRunning -> Icons.Rounded.AutoAwesome
+                                assistantBackground -> Icons.Rounded.Bolt
+                                else -> Icons.Rounded.PowerSettingsNew
+                            }
                         )
                         ClawTag(
                             text = modelTagStatus?.let { "${it.providerShortName} · ${it.modelId.substringAfterLast('/')}" }
-                                ?: "未连接模型",
+                                ?: "仅本地预览",
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            icon = Icons.Rounded.AutoAwesome
+                            icon = if (modelTagStatus != null) Icons.Rounded.AutoAwesome else Icons.Rounded.Smartphone
                         )
                         if (pendingApprovals.isNotEmpty()) {
                             ClawTag(
-                                text = "${pendingApprovals.size} 项待审批",
+                                text = "${pendingApprovals.size} 项待确认",
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                 icon = Icons.Rounded.Shield
@@ -366,7 +375,7 @@ fun ShadeHomeScreen(
                 }
             }
 
-            // ── 控制中心 ─────────────────────────────────────────────
+            // ── 控制中心：只放高频开关，权限单独弱化展示 ─────────────
             item(key = "control_center") {
                 ClawCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -404,7 +413,7 @@ fun ShadeHomeScreen(
                         QuickTile(
                             icon = Icons.Rounded.NotificationsActive,
                             label = "通知栏提问",
-                            status = if (notificationReplyEnabled) "常驻通知" else "已关闭",
+                            status = if (notificationReplyEnabled) "已开启" else "未开启",
                             active = notificationReplyEnabled,
                             onClick = { toggleNotificationReply() },
                             modifier = Modifier.weight(1f)
@@ -445,13 +454,18 @@ fun ShadeHomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "系统权限（可选）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PermissionPill(
                             icon = Icons.Rounded.Notifications,
                             label = "读取通知",
-                            status = if (notificationListenerEnabled) "已授权" else "去开启",
-                            active = notificationListenerEnabled,
+                            granted = notificationListenerEnabled,
                             onClick = {
                                 runCatching {
                                     context.startActivity(
@@ -462,11 +476,10 @@ fun ShadeHomeScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        QuickTile(
+                        PermissionPill(
                             icon = Icons.Rounded.CenterFocusStrong,
                             label = "识屏能力",
-                            status = if (accessibilityConnected) "已开启" else "去开启",
-                            active = accessibilityConnected,
+                            granted = accessibilityConnected,
                             onClick = {
                                 runCatching {
                                     context.startActivity(
@@ -478,47 +491,6 @@ fun ShadeHomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(
-                            icon = if (darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            label = "深色模式",
-                            status = when {
-                                themeMode == "system" -> "跟随系统"
-                                darkTheme -> "深色"
-                                else -> "浅色"
-                            },
-                            active = darkTheme,
-                            onClick = { viewModel.setThemeMode(if (darkTheme) "light" else "dark") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        QuickTile(
-                            icon = Icons.Rounded.PowerSettingsNew,
-                            label = "后台助手",
-                            status = if (serviceRunning) "运行中" else "已停止",
-                            active = serviceRunning,
-                            onClick = { toggleService() },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "主题色、通知权限与更多选项",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ClawTextButton(
-                            text = "完整设置",
-                            onClick = onOpenFullSettings
-                        )
-                    }
                 }
             }
 
@@ -526,7 +498,8 @@ fun ShadeHomeScreen(
             item(key = "ongoing_notification") {
                 OngoingAssistantCard(
                     agentState = agentState,
-                    online = assistantOnline,
+                    modelReady = hasModel,
+                    online = serviceRunning,
                     latestText = latestMessage?.content,
                     thinkingText = thinkingText,
                     draft = draft,
@@ -534,6 +507,7 @@ fun ShadeHomeScreen(
                     onSend = {
                         if (sendFromShade(draft)) draft = ""
                     },
+                    onOpenModels = onOpenModels,
                     onExplainScreen = {
                         runCatching {
                             context.sendBroadcast(
@@ -586,7 +560,7 @@ fun ShadeHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "待审批 · ${pendingApprovals.size}",
+                            "待确认 · ${pendingApprovals.size}",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.weight(1f)
@@ -603,44 +577,46 @@ fun ShadeHomeScreen(
                 }
             }
 
-            // ── 快捷提问 ─────────────────────────────────────────────
-            item(key = "suggestions") {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp, end = 4.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "快捷提问",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            "直接发到对话",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val suggestions = listOf(
-                            "帮我总结当前屏幕的重点",
-                            "今天有什么安排？",
-                            "整理一下未读通知",
-                            "你现在在做什么？"
-                        )
-                        for (s in suggestions) {
-                            ClawPill(
-                                text = s,
-                                selected = false,
-                                onClick = { sendFromShade(s) },
-                                leadingIcon = Icons.Rounded.AutoAwesome
+            // ── 快捷提问（连接模型后才有意义）─────────────────────────
+            if (hasModel) {
+                item(key = "suggestions") {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, end = 4.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "快捷提问",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.weight(1f)
                             )
+                            Text(
+                                "直接发到对话",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val suggestions = listOf(
+                                "帮我总结当前屏幕的重点",
+                                "今天有什么安排？",
+                                "整理一下未读通知",
+                                "你现在在做什么？"
+                            )
+                            for (s in suggestions) {
+                                ClawPill(
+                                    text = s,
+                                    selected = false,
+                                    onClick = { sendFromShade(s) },
+                                    leadingIcon = Icons.Rounded.AutoAwesome
+                                )
+                            }
                         }
                     }
                 }
@@ -656,7 +632,7 @@ fun ShadeHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "最近动态",
+                            "最近对话",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.weight(1f)
@@ -688,12 +664,13 @@ fun ShadeHomeScreen(
                                 Spacer(Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "暂无新通知",
+                                        "还没有对话",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        "在上面的通知卡片里提问，回复会实时出现在这里。",
+                                        if (hasModel) "在上方或「对话」页提问，回复会按时间显示在这里。"
+                                        else "连接 AI 模型后，就能在这里提问，对话记录会显示在这里。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -718,9 +695,9 @@ fun ShadeHomeScreen(
             item(key = "footer") {
                 Text(
                     text = when {
-                        !notificationReplyEnabled -> "提示：开启「通知栏提问」后，下拉系统通知栏即可直接向 CellClaw 提问。"
-                        assistantOnline -> "CellClaw 正在后台驻留：下拉通知栏可直接提问、看回复，或用「解释屏幕」识别当前画面。"
-                        else -> "后台助手未运行：开启后通知栏与悬浮球才会实时响应。"
+                        !hasModel -> "未连接 AI 模型：现在只能浏览界面，连接后才能提问。"
+                        !notificationReplyEnabled -> "提示：开启「通知栏提问」后，下拉通知栏就能直接提问。"
+                        else -> "提示：下拉通知栏就能直接向 CellClaw 提问。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -807,42 +784,102 @@ private fun QuickTile(
     }
 }
 
-/* ─────────────────────────── 常驻通知卡片 ─────────────────────────── */
+/* ─────────────────────────── 权限状态（弱化）─────────────────────────── */
+
+@Composable
+private fun PermissionPill(
+    icon: ImageVector,
+    label: String,
+    granted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            if (granted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+        ),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (granted) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (granted) "已授权" else "未授权 · 去授权",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/* ─────────────────────────── 通知卡片 ─────────────────────────── */
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OngoingAssistantCard(
     agentState: String,
+    modelReady: Boolean,
     online: Boolean,
     latestText: String?,
     thinkingText: String?,
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
+    onOpenModels: () -> Unit,
     onExplainScreen: () -> Unit,
     onStop: () -> Unit,
     onOpenChat: () -> Unit
 ) {
     val running = agentState != "idle"
-    val stateLabel = when (agentState) {
-        "thinking" -> "思考中"
-        "executing_tools" -> "执行工具中"
-        "waiting_approval" -> "等待审批"
-        "paused" -> "已暂停"
-        "error" -> "出错了"
-        else -> if (online) "在线 · 空闲" else "未运行"
+    // 统一状态机：未连接模型 / 待命 / 后台运行 / 处理中 / 等待确认
+    val stateLabel = when {
+        !modelReady -> "未连接模型"
+        agentState == "thinking" || agentState == "executing_tools" -> "处理中"
+        agentState == "waiting_approval" -> "等待确认"
+        agentState == "paused" -> "已暂停"
+        agentState == "error" -> "出错了"
+        online -> "后台运行"
+        else -> "待命"
     }
-    val stateColor = when (agentState) {
-        "thinking", "executing_tools" -> MaterialTheme.colorScheme.primary
-        "waiting_approval" -> MaterialTheme.colorScheme.tertiary
-        "error" -> MaterialTheme.colorScheme.error
-        "paused" -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val stateColor = when {
+        !modelReady -> MaterialTheme.colorScheme.onSurfaceVariant
+        agentState == "thinking" || agentState == "executing_tools" -> MaterialTheme.colorScheme.primary
+        agentState == "waiting_approval" -> MaterialTheme.colorScheme.tertiary
+        agentState == "error" -> MaterialTheme.colorScheme.error
+        agentState == "paused" -> MaterialTheme.colorScheme.onSurfaceVariant
+        online -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val body = when {
+        !modelReady -> "还没有连接 AI 模型。连接后，就能在这里直接提问，或点「解释屏幕」看当前画面。"
         agentState == "thinking" && !thinkingText.isNullOrBlank() -> thinkingText
         latestText != null -> latestText
-        else -> "说一句话，CellClaw 会在通知栏里回复你；也可以点「解释屏幕」看看当前画面。"
+        else -> "输入问题，或点「解释屏幕」看看当前画面。"
     }
 
     ClawCard(
@@ -851,7 +888,7 @@ private fun OngoingAssistantCard(
         shape = RoundedCornerShape(30.dp),
         contentPadding = PaddingValues(16.dp)
     ) {
-        // 通知头部
+        // 通知卡片头部
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -876,13 +913,15 @@ private fun OngoingAssistantCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Icons.Rounded.Verified,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    if (modelReady && online) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Rounded.Verified,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -899,12 +938,6 @@ private fun OngoingAssistantCard(
                     )
                 }
             }
-            ClawTag(
-                text = "常驻通知",
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                icon = Icons.Rounded.PushPin
-            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -916,58 +949,60 @@ private fun OngoingAssistantCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        Spacer(Modifier.height(12.dp))
-        // 通知栏快捷回复
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        ) {
-            Row(
+        if (modelReady) {
+            Spacer(Modifier.height(12.dp))
+            // 快捷回复输入框
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 16.dp, end = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .height(48.dp)
             ) {
-                BasicTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }),
-                    modifier = Modifier.weight(1f),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (draft.isEmpty()) {
-                                Text(
-                                    "问 CellClaw…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 16.dp, end = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSend() }),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        "问 CellClaw…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                inner()
                             }
-                            inner()
                         }
-                    }
-                )
-                Spacer(Modifier.width(6.dp))
-                ClawIconButton(
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = "发送到对话",
-                    onClick = onSend,
-                    enabled = draft.isNotBlank(),
-                    containerColor = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = if (draft.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 38.dp,
-                    iconSize = 17.dp
-                )
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    ClawIconButton(
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "发送到对话",
+                        onClick = onSend,
+                        enabled = draft.isNotBlank(),
+                        containerColor = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (draft.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 38.dp,
+                        iconSize = 17.dp
+                    )
+                }
             }
         }
 
@@ -977,31 +1012,51 @@ private fun OngoingAssistantCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ClawTonalButton(
-                text = "解释屏幕",
-                onClick = onExplainScreen,
-                icon = Icons.Rounded.CenterFocusStrong,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.height(40.dp)
-            )
-            ClawTonalButton(
-                text = "打开对话",
-                onClick = onOpenChat,
-                icon = Icons.Rounded.ChatBubble,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.height(40.dp)
-            )
-            ClawTonalButton(
-                text = "停止",
-                onClick = onStop,
-                enabled = running,
-                icon = Icons.Rounded.Stop,
-                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.height(40.dp)
-            )
+            if (modelReady) {
+                ClawTonalButton(
+                    text = "解释屏幕",
+                    onClick = onExplainScreen,
+                    icon = Icons.Rounded.CenterFocusStrong,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.height(40.dp)
+                )
+                ClawTonalButton(
+                    text = "打开对话",
+                    onClick = onOpenChat,
+                    icon = Icons.Rounded.ChatBubble,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.height(40.dp)
+                )
+                if (running) {
+                    ClawTonalButton(
+                        text = "停止",
+                        onClick = onStop,
+                        icon = Icons.Rounded.Stop,
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.height(40.dp)
+                    )
+                }
+            } else {
+                ClawTonalButton(
+                    text = "连接 AI 模型",
+                    onClick = onOpenModels,
+                    icon = Icons.Rounded.Key,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.height(40.dp)
+                )
+                ClawTonalButton(
+                    text = "打开对话",
+                    onClick = onOpenChat,
+                    icon = Icons.Rounded.ChatBubble,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.height(40.dp)
+                )
+            }
         }
     }
 }
@@ -1034,7 +1089,7 @@ private fun ApprovalShadeCard(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "等待审批 · ${meta.title}",
+                    "等待你确认 · ${meta.title}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface

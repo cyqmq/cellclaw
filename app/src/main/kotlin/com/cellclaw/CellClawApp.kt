@@ -84,7 +84,7 @@ class CellClawApp : Application(), Configuration.Provider {
             getString(R.string.notification_channel_approvals),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "工具执行前的人工审批"
+            description = "执行敏感操作前由你确认"
         }
 
         val alertChannel = NotificationChannel(

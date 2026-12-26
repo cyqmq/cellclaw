@@ -54,7 +54,7 @@ fun ApprovalScreen(
                 .statusBarsPadding()
         ) {
             ClawTopBar(
-                title = "待审批",
+                title = "待确认",
                 subtitle = if (requests.isEmpty()) "安全确认" else "${requests.size} 项操作等待确认",
                 onBack = onBack
             )
@@ -68,7 +68,7 @@ fun ApprovalScreen(
                 ) {
                     ClawEmptyState(
                         icon = Icons.Rounded.VerifiedUser,
-                        title = "暂无待审批操作",
+                        title = "暂无待确认的操作",
                         message = "当 AI 需要发送消息、执行脚本或其他敏感操作时，会先停在这里等你确认。",
                         tint = MaterialTheme.colorScheme.secondary
                     )

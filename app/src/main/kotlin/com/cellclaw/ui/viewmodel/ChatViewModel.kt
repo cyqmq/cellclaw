@@ -79,7 +79,7 @@ class ChatViewModel @Inject constructor(
     private val _enabledSkills = MutableStateFlow<List<Skill>>(emptyList())
     val enabledSkills: StateFlow<List<Skill>> = _enabledSkills.asStateFlow()
 
-    private val _permissionProfile = MutableStateFlow(PermissionProfile.FULL_AUTO)
+    private val _permissionProfile = MutableStateFlow(PermissionProfile.BALANCED)
     val permissionProfile: StateFlow<PermissionProfile> = _permissionProfile.asStateFlow()
 
     private val _pendingSkillConfirm = MutableStateFlow<PendingSkillRun?>(null)
@@ -144,7 +144,7 @@ class ChatViewModel @Inject constructor(
         refreshModels()
         _permissionProfile.value = runCatching {
             PermissionProfile.valueOf(appConfig.permissionProfile)
-        }.getOrDefault(PermissionProfile.FULL_AUTO)
+        }.getOrDefault(PermissionProfile.BALANCED)
         val voiceOn = appConfig.voiceEnabled
         _voiceEnabled.value = voiceOn
         if (voiceOn) voiceManager.initialize()

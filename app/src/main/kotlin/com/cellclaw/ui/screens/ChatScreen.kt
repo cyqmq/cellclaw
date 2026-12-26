@@ -336,8 +336,9 @@ fun ChatScreen(
 
     val isAgentRunning = agentState != "idle"
     val overlayActive = overlayEnabled && overlayGranted && overlayRunning
-    // 模型胶囊：确实有可用模型（或已配好的旧版单服务商）才显示具体模型，否则显示「连接 AI 模型」
-    val modelChipStatus = modelStatus?.takeIf { models.isNotEmpty() || (it.legacy && it.hasUsableKey) }
+    val modelReady = modelStatus?.isReady == true
+    // 模型胶囊：确实有可用模型（或已配好的旧版单服务商）才显示具体模型
+    val modelChipStatus = modelStatus?.takeIf { modelReady && (models.isNotEmpty() || (it.legacy && it.hasUsableKey)) }
     val chipNeedsFix = modelChipStatus?.needsConfig == true
     val chipStateColor = modelChipStatus?.let { modelStatusColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
     val hasPayload = inputText.isNotBlank() || pendingScreenContext != null ||
@@ -418,60 +419,66 @@ fun ChatScreen(
                             )
                         }
                     }
-                    ClawIconButton(
-                        icon = Icons.Rounded.AddComment,
-                        contentDescription = "新对话",
-                        onClick = {
-                            inputText = ""
-                            pendingScreenContext = null
-                            pendingFile = null
-                            pendingImage = null
-                            viewModel.newConversation()
-                        }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box {
+                    if (messages.isNotEmpty()) {
                         ClawIconButton(
-                            icon = Icons.Rounded.MoreHoriz,
-                            contentDescription = "更多",
-                            onClick = { showOverflowMenu = true }
+                            icon = Icons.Rounded.AddComment,
+                            contentDescription = "新对话",
+                            onClick = {
+                                inputText = ""
+                                pendingScreenContext = null
+                                pendingFile = null
+                                pendingImage = null
+                                viewModel.newConversation()
+                            }
                         )
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                            shape = RoundedCornerShape(24.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("切换模型", style = MaterialTheme.typography.titleSmall) },
-                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null, tint = MaterialTheme.colorScheme.primary) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showModelPicker = true
-                                }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    if (messages.isNotEmpty() || modelReady) {
+                        Box {
+                            ClawIconButton(
+                                icon = Icons.Rounded.MoreHoriz,
+                                contentDescription = "更多",
+                                onClick = { showOverflowMenu = true }
                             )
-                            DropdownMenuItem(
-                                text = { Text("清空当前对话", style = MaterialTheme.typography.titleSmall) },
-                                leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null, tint = MaterialTheme.colorScheme.tertiary) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showClearConversationDialog = true
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (modelReady) "切换模型" else "连接 AI 模型", style = MaterialTheme.typography.titleSmall) },
+                                    leadingIcon = { Icon(if (modelReady) Icons.Rounded.SwapHoriz else Icons.Rounded.Key, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        if (modelReady) showModelPicker = true else onNavigateToModels()
+                                    }
+                                )
+                                if (messages.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("清空当前对话", style = MaterialTheme.typography.titleSmall) },
+                                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null, tint = MaterialTheme.colorScheme.tertiary) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showClearConversationDialog = true
+                                        }
+                                    )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("设置", style = MaterialTheme.typography.titleSmall) },
-                                leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = MaterialTheme.colorScheme.secondary) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigateToSettings()
-                                }
-                            )
+                                DropdownMenuItem(
+                                    text = { Text("设置", style = MaterialTheme.typography.titleSmall) },
+                                    leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = MaterialTheme.colorScheme.secondary) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onNavigateToSettings()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
 
-                // ── 悬浮球轻提示（仅空态显示，可关闭）──────────────────
-                if (!overlayActive && messages.isEmpty() && !overlayBannerDismissed) {
+                // ── 悬浮球轻提示（模型已连接且空态时显示，可关闭）────────
+                if (!overlayActive && modelReady && messages.isEmpty() && !overlayBannerDismissed) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -544,7 +551,7 @@ fun ChatScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "有 ${pendingApprovals.size} 项操作等待你审批",
+                                "有 ${pendingApprovals.size} 项操作等待你确认",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.weight(1f)
@@ -577,7 +584,7 @@ fun ChatScreen(
                         item(key = "empty_state") {
                             EmptyChatState(
                                 userName = userName,
-                                modelStatus = modelStatus,
+                                modelReady = modelReady,
                                 overlayActive = overlayActive,
                                 onOpenModels = onNavigateToModels,
                                 onSuggestion = { suggestion -> viewModel.requestSend(suggestion) }
@@ -706,7 +713,8 @@ fun ChatScreen(
                     }
                 }
 
-                // ── 输入坞：模型胶囊 + 附件 + 输入框 + 工具栏 ──────────
+                // ── 输入坞：有可用模型（或已有对话）时显示；空态只留连接 CTA ──
+                if (modelReady || messages.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
@@ -723,94 +731,71 @@ fun ChatScreen(
                             .padding(horizontal = 12.dp)
                             .padding(top = 12.dp, bottom = 8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val chipContainer = if (chipNeedsFix) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                            else MaterialTheme.colorScheme.surfaceContainerHigh
-                            val chipContent = if (chipNeedsFix) MaterialTheme.colorScheme.onErrorContainer
-                            else MaterialTheme.colorScheme.onSurface
-                            Surface(
-                                onClick = {
-                                    if (modelChipStatus == null) onNavigateToModels() else showModelPicker = true
-                                },
-                                shape = CircleShape,
-                                color = chipContainer,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (chipNeedsFix) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
-                                ),
-                                modifier = Modifier.weight(1f, fill = false)
+                        if (modelChipStatus != null || isListening) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (modelChipStatus != null) {
-                                        ModelAvatar(
-                                            providerType = modelChipStatus.providerType,
-                                            fallbackText = modelChipStatus.modelId,
-                                            size = 24.dp
-                                        )
-                                        Spacer(Modifier.width(7.dp))
-                                        Text(
-                                            "${modelChipStatus.providerShortName} · ${modelChipStatus.modelId.substringAfterLast('/')}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = chipContent,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(chipStateColor)
-                                        )
-                                        Spacer(Modifier.width(2.dp))
-                                        Icon(
-                                            Icons.Rounded.ArrowDropDown,
-                                            contentDescription = "切换模型",
-                                            tint = if (chipNeedsFix) chipContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Rounded.Key,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(7.dp))
-                                        Text(
-                                            "连接 AI 模型",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = chipContent,
-                                            maxLines = 1
-                                        )
-                                        Spacer(Modifier.width(2.dp))
-                                        Icon(
-                                            Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                if (modelChipStatus != null) {
+                                    val chipContainer = if (chipNeedsFix) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                    val chipContent = if (chipNeedsFix) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurface
+                                    Surface(
+                                        onClick = { showModelPicker = true },
+                                        shape = CircleShape,
+                                        color = chipContainer,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (chipNeedsFix) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                                        ),
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ModelAvatar(
+                                                providerType = modelChipStatus.providerType,
+                                                fallbackText = modelChipStatus.modelId,
+                                                size = 24.dp
+                                            )
+                                            Spacer(Modifier.width(7.dp))
+                                            Text(
+                                                "${modelChipStatus.providerShortName} · ${modelChipStatus.modelId.substringAfterLast('/')}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = chipContent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(chipStateColor)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Icon(
+                                                Icons.Rounded.ArrowDropDown,
+                                                contentDescription = "切换模型",
+                                                tint = if (chipNeedsFix) chipContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            if (isListening) {
                                 Spacer(Modifier.weight(1f))
-                                ClawTag(
-                                    text = "正在聆听…",
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                    icon = Icons.Rounded.GraphicEq
-                                )
-                            } else {
-                                Spacer(Modifier.weight(1f))
+                                if (isListening) {
+                                    ClawTag(
+                                        text = "正在聆听…",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        icon = Icons.Rounded.GraphicEq
+                                    )
+                                }
                             }
                         }
 
@@ -897,7 +882,7 @@ fun ChatScreen(
                                     ToolbarIcon(
                                         icon = if (isListening) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                                         active = isListening,
-                                        activeColor = MaterialTheme.colorScheme.error,
+                                        activeColor = MaterialTheme.colorScheme.primary,
                                         contentDescription = when {
                                             !voiceEnabled -> "语音输入未开启"
                                             isListening -> "停止录音"
@@ -951,6 +936,7 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1425,7 +1411,7 @@ private fun DrawerPanel(
                         contentColor = Color.White
                     )
                     ClawTag(
-                        text = if (overlayActive) "悬浮球运行中" else "悬浮球未开启",
+                        text = if (overlayActive) "悬浮球已开启" else "悬浮球未开启",
                         containerColor = Color.White.copy(alpha = 0.22f),
                         contentColor = Color.White,
                         icon = if (overlayActive) Icons.Rounded.Bolt else Icons.Rounded.PictureInPictureAlt
@@ -1508,8 +1494,8 @@ private fun DrawerPanel(
         )
         DrawerItem(
             icon = Icons.Rounded.Shield,
-            label = "工具与权限审批",
-            subtitle = "精细控制每个工具的权限",
+            label = "权限与操作确认",
+            subtitle = "决定哪些操作需要先问你",
             tint = MaterialTheme.colorScheme.tertiary,
             container = MaterialTheme.colorScheme.tertiaryContainer,
             onClick = { onNavigate(onApprovals) }
@@ -1820,7 +1806,7 @@ private fun ModelPickerRow(
 @Composable
 private fun EmptyChatState(
     userName: String,
-    modelStatus: ModelStatus?,
+    modelReady: Boolean,
     overlayActive: Boolean,
     onOpenModels: () -> Unit,
     onSuggestion: (String) -> Unit
@@ -1864,7 +1850,7 @@ private fun EmptyChatState(
         Spacer(Modifier.height(6.dp))
         Text(
             text = when {
-                modelStatus?.needsConfig == true -> "先连接一个 AI 模型，就能开始提问。"
+                !modelReady -> "先连接一个 AI 模型，就能开始提问。"
                 overlayActive -> "直接输入，或在任意应用点悬浮球唤起我。"
                 else -> "直接输入，问 CellClaw 任何问题。"
             },
@@ -1873,79 +1859,60 @@ private fun EmptyChatState(
             textAlign = TextAlign.Center
         )
 
-        if (modelStatus != null && modelStatus.needsConfig) {
-            // 只是还没配置（例如首次跳过）用主色引导；只有配置冲突才用错误色警示
-            val conflict = modelStatus.mismatch != null
-            val chipText = when {
-                conflict -> "模型和服务商对不上 · 去调整"
-                !modelStatus.baseUrlPresent -> "模型地址还没填 · 去补上"
-                !modelStatus.hasUsableKey -> "还没连接 AI 模型 · 去连接"
-                else -> "模型配置需要检查 · 去看看"
-            }
-            val container = if (conflict) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
-            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-            val content = if (conflict) MaterialTheme.colorScheme.onErrorContainer
-            else MaterialTheme.colorScheme.onPrimaryContainer
-            Spacer(Modifier.height(14.dp))
-            Surface(
+        if (!modelReady) {
+            // 未连接模型时只保留唯一主任务：连接模型
+            Spacer(Modifier.height(22.dp))
+            ClawPrimaryButton(
+                text = "连接 AI 模型",
                 onClick = onOpenModels,
-                color = container,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, content.copy(alpha = 0.25f))
+                icon = Icons.Rounded.Key,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Key 只保存在这台手机上，费用由服务商直接收取，不经过 CellClaw。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+        } else {
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "试试这样问",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (conflict) Icons.Rounded.WarningAmber else Icons.Rounded.Key,
-                        contentDescription = null,
-                        tint = content,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        chipText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = content
-                    )
-                }
+                SuggestionChipView(
+                    icon = Icons.Rounded.BatteryFull,
+                    text = "现在手机电量多少？",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    container = MaterialTheme.colorScheme.secondaryContainer,
+                    onClick = { onSuggestion("现在手机电量多少？") }
+                )
+                SuggestionChipView(
+                    icon = Icons.Rounded.ContentPaste,
+                    text = "看看剪贴板里有什么",
+                    tint = MaterialTheme.colorScheme.primary,
+                    container = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = { onSuggestion("看看剪贴板里有什么") }
+                )
+                SuggestionChipView(
+                    icon = Icons.Rounded.Public,
+                    text = "搜一下今天的科技新闻",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    container = MaterialTheme.colorScheme.tertiaryContainer,
+                    onClick = { onSuggestion("搜一下今天的科技新闻") }
+                )
             }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "试试这样问",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SuggestionChipView(
-                icon = Icons.Rounded.BatteryFull,
-                text = "现在手机电量多少？",
-                tint = MaterialTheme.colorScheme.secondary,
-                container = MaterialTheme.colorScheme.secondaryContainer,
-                onClick = { onSuggestion("现在手机电量多少？") }
-            )
-            SuggestionChipView(
-                icon = Icons.Rounded.ContentPaste,
-                text = "看看剪贴板里有什么",
-                tint = MaterialTheme.colorScheme.primary,
-                container = MaterialTheme.colorScheme.primaryContainer,
-                onClick = { onSuggestion("看看剪贴板里有什么") }
-            )
-            SuggestionChipView(
-                icon = Icons.Rounded.Public,
-                text = "搜一下今天的科技新闻",
-                tint = MaterialTheme.colorScheme.tertiary,
-                container = MaterialTheme.colorScheme.tertiaryContainer,
-                onClick = { onSuggestion("搜一下今天的科技新闻") }
-            )
         }
     }
 }

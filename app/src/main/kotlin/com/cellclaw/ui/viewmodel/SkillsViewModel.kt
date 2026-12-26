@@ -20,7 +20,7 @@ class SkillsViewModel @Inject constructor(
     val permissionProfile: PermissionProfile
         get() = runCatching {
             PermissionProfile.valueOf(appConfig.permissionProfile)
-        }.getOrDefault(PermissionProfile.FULL_AUTO)
+        }.getOrDefault(PermissionProfile.BALANCED)
 
     fun saveSkill(skill: Skill) {
         skillRegistry.saveSkill(skill)

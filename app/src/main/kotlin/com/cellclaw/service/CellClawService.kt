@@ -20,6 +20,7 @@ import com.cellclaw.agent.HeartbeatState
 import com.cellclaw.approval.ApprovalQueue
 import com.cellclaw.config.AppConfig
 import com.cellclaw.memory.ConversationStore
+import com.cellclaw.model.ModelRepository
 import com.cellclaw.service.receivers.NotificationActionReceiver
 import com.cellclaw.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
@@ -36,6 +37,7 @@ class CellClawService : Service() {
     @Inject lateinit var heartbeatManager: HeartbeatManager
     @Inject lateinit var appConfig: AppConfig
     @Inject lateinit var conversationStore: ConversationStore
+    @Inject lateinit var modelRepository: ModelRepository
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var serviceScope: CoroutineScope? = null
@@ -232,17 +234,35 @@ class CellClawService : Service() {
             }
             AgentState.THINKING -> "思考中..."
             AgentState.EXECUTING_TOOLS -> "正在执行工具..."
-            AgentState.WAITING_APPROVAL -> "等待审批 (${snapshot.requests.size} 个待处理)"
+            AgentState.WAITING_APPROVAL -> "等待你确认 (${snapshot.requests.size} 项)"
             AgentState.PAUSED -> "已暂停"
             AgentState.ERROR -> "发生错误"
         }
+    }
+
+    /** 只有确实存在可用模型时才显示「待命 / 在线」；未连接模型统一显示未连接 */
+    private fun hasReadyModel(): Boolean {
+        val active = modelRepository.activeModel() ?: return false
+        val hasUsableKey = active.providerType == "custom" || modelRepository.hasKey(active)
+        return hasUsableKey && active.baseUrl.isNotBlank()
     }
 
     private fun buildCurrentNotification(statusText: String): Notification {
         val snapshot = latestSnapshot
         val state = snapshot?.agentState ?: AgentState.IDLE
         val hasPendingApprovals = snapshot?.let { it.requests.isNotEmpty() } ?: false
-        return buildNotification(statusText, state, hasPendingApprovals)
+        val ready = hasReadyModel()
+        val displayText = if (state == AgentState.IDLE) {
+            when {
+                !ready -> "未连接模型，连接后即可提问"
+                statusText.isBlank() || statusText == "空闲" || statusText == "CellClaw 正在运行" ->
+                    "待命 · 下拉通知栏即可提问"
+                else -> statusText
+            }
+        } else {
+            statusText
+        }
+        return buildNotification(displayText, state, hasPendingApprovals)
     }
 
     private fun buildNotification(text: String, state: AgentState, hasPendingApprovals: Boolean): Notification {
@@ -278,10 +298,17 @@ class CellClawService : Service() {
         )
 
         val replyEnabled = appConfig.notificationReplyEnabled
+        val ready = hasReadyModel()
         val builder = NotificationCompat.Builder(this, CellClawApp.CHANNEL_SERVICE)
             .setContentTitle("CellClaw")
             .setContentText(text)
-            .setSubText(if (state == AgentState.IDLE) "通知栏在线" else text)
+            .setSubText(
+                when {
+                    state != AgentState.IDLE -> text
+                    ready -> "后台运行 · 待命"
+                    else -> "未连接模型"
+                }
+            )
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(android.graphics.Color.parseColor("#A9DCE8"))
             .setColorized(false)
@@ -356,7 +383,7 @@ class CellClawService : Service() {
             builder.addAction(0, "全部拒绝", denyIntent)
         } else {
             builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
-            builder.addAction(0, "解释屏幕", explainIntent)
+            if (ready) builder.addAction(0, "解释屏幕", explainIntent)
         }
 
         return builder.build()
