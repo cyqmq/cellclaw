@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import com.cellclaw.BuildConfig
 import com.cellclaw.agent.PermissionProfile
+import com.cellclaw.capability.CapabilityTier
 import com.cellclaw.model.ProviderPresets
 import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
@@ -89,6 +90,10 @@ fun HubSettingsScreen(
     val serpApiConfigured by viewModel.serpApiConfigured.collectAsState()
     val notificationBlocklist by viewModel.notificationBlocklist.collectAsState()
     val notificationAllowlist by viewModel.notificationAllowlist.collectAsState()
+    val capabilityTierLock by viewModel.capabilityTierLock.collectAsState()
+    val capabilitySnapshot by viewModel.capabilitySnapshot.collectAsState()
+    val mcpClientStatuses by viewModel.mcpClientStatuses.collectAsState()
+    val mcpClientConfigs by viewModel.mcpClientConfigs.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -104,6 +109,17 @@ fun HubSettingsScreen(
     var serpApiInput by rememberSaveable { mutableStateOf("") }
     var blocklistInput by rememberSaveable { mutableStateOf("") }
     var allowlistInput by rememberSaveable { mutableStateOf("") }
+    var showCapabilityDialog by rememberSaveable { mutableStateOf(false) }
+    var showCrashDialog by rememberSaveable { mutableStateOf(false) }
+    var crashDialogTitle by rememberSaveable { mutableStateOf("崩溃报告") }
+    var crashDialogText by rememberSaveable { mutableStateOf("") }
+    var crashDialogHasPending by rememberSaveable { mutableStateOf(false) }
+    var showMcpClientDialog by rememberSaveable { mutableStateOf(false) }
+    var mcpNameInput by rememberSaveable { mutableStateOf("") }
+    var mcpTransportInput by rememberSaveable { mutableStateOf("http") }
+    var mcpUrlInput by rememberSaveable { mutableStateOf("") }
+    var mcpCommandInput by rememberSaveable { mutableStateOf("") }
+    var mcpTokenInput by rememberSaveable { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -564,6 +580,32 @@ fun HubSettingsScreen(
                         }
                     )
                     ClawSettingRow(
+                        icon = Icons.Rounded.Shield,
+                        title = "能力档位",
+                        subtitle = "已锁定：${capabilityTierLock.label} · 已就绪：${capabilitySnapshot.available.sortedBy { it.level }.joinToString(" / ") { it.label }}（标准→无障碍→Shizuku→Root 叠加，绝不静默提权）",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            viewModel.refreshCapabilitySnapshot()
+                            showCapabilityDialog = true
+                        }
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Public,
+                        title = "MCP 客户端",
+                        subtitle = if (mcpClientConfigs.isEmpty()) {
+                            "未配置；可连接 http / SSE / stdio 外部 MCP 服务，工具以 mcp__服务__工具 注册并默认需审批"
+                        } else {
+                            mcpClientConfigs.joinToString("，") { cfg ->
+                                "${cfg.name}（${mcpClientStatuses[cfg.name]?.state?.wire ?: "未连接"}）"
+                            }
+                        },
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            viewModel.refreshMcpClientConfigs()
+                            showMcpClientDialog = true
+                        }
+                    )
+                    ClawSettingRow(
                         icon = Icons.Rounded.AutoAwesome,
                         title = "技能",
                         subtitle = "用日常中文描述想让助手替你完成的事",
@@ -588,6 +630,25 @@ fun HubSettingsScreen(
                         subtitle = "导出 / 导入配置与个人资料（不含 API Key），清理缓存与会话",
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = onOpenDataSettings
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Info,
+                        title = "崩溃报告",
+                        subtitle = "崩溃面包屑（最近 100 条轨迹）随堆栈脱敏写入本机（最多 20 份）；下次启动提示并可清除",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            val report = viewModel.pendingCrashReport()
+                            if (report == null) {
+                                crashDialogTitle = "崩溃报告"
+                                crashDialogText = "没有待处理的崩溃报告。\n\n已启用：崩溃面包屑（100 条 / 每条 ≤200 字）、链到上一崩溃处理器、线程+堆栈+轨迹脱敏落盘、最多 20 份、下次启动后台通知、自动重启（2 分钟内最多 3 次，防崩溃循环）。"
+                                crashDialogHasPending = false
+                            } else {
+                                crashDialogTitle = "上次运行崩溃 · ${report.threadName}"
+                                crashDialogText = report.content
+                                crashDialogHasPending = true
+                            }
+                            showCrashDialog = true
+                        }
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.Tune,
@@ -752,6 +813,163 @@ fun HubSettingsScreen(
                     singleLine = true,
                     label = { Text("白名单（留空=不限制；非空时只采集名单内）") }
                 )
+            }
+        )
+    }
+
+    if (showCapabilityDialog) {
+        ClawDialog(
+            onDismissRequest = { showCapabilityDialog = false },
+            icon = Icons.Rounded.Shield,
+            title = "能力档位",
+            confirmLabel = "完成",
+            onConfirm = { showCapabilityDialog = false },
+            text = {
+                Text(
+                    "显式锁定最高可用档位；能力门只会使用 ≤ 锁定档且真实就绪的能力，绝不静默提权。当前版本内置无障碍服务；Shizuku / Root 尚未接入，锁定更高档不会自动获得能力。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (tier in CapabilityTier.entries) {
+                        ClawPill(
+                            text = if (capabilityTierLock == tier) "已锁定 · ${tier.label}" else tier.label,
+                            selected = capabilityTierLock == tier,
+                            onClick = { viewModel.setCapabilityTierLock(tier) },
+                            modifier = Modifier.fillMaxWidth(),
+                            fillWidth = true
+                        )
+                    }
+                }
+                Text(
+                    "已就绪：${capabilitySnapshot.available.sortedBy { it.level }.joinToString(" / ") { it.label }}。工具被拦截时：tier_locked = 固定档未就绪（先显式提升档位）；missing_permission = 档位允许但权限/服务未开启（只提示授予权限）。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        )
+    }
+
+    if (showCrashDialog) {
+        ClawDialog(
+            onDismissRequest = { showCrashDialog = false },
+            icon = Icons.Rounded.Info,
+            title = crashDialogTitle,
+            confirmLabel = if (crashDialogHasPending) "清除待处理标记" else "知道了",
+            onConfirm = {
+                if (crashDialogHasPending) viewModel.clearCrashReport()
+                showCrashDialog = false
+            },
+            dismissLabel = if (crashDialogHasPending) "关闭" else null,
+            text = {
+                Text(
+                    text = crashDialogText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+            }
+        )
+    }
+
+    if (showMcpClientDialog) {
+        ClawDialog(
+            onDismissRequest = { showMcpClientDialog = false },
+            icon = Icons.Rounded.Public,
+            title = "MCP 客户端",
+            confirmLabel = "保存并连接",
+            onConfirm = {
+                if (mcpNameInput.isNotBlank()) {
+                    viewModel.saveMcpClientServer(mcpNameInput, mcpTransportInput, mcpUrlInput, mcpCommandInput, mcpTokenInput)
+                    mcpNameInput = ""
+                    mcpUrlInput = ""
+                    mcpCommandInput = ""
+                    mcpTokenInput = ""
+                }
+            },
+            dismissLabel = "关闭",
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "连接外部 MCP 服务（http / SSE / stdio），工具以 mcp__服务__工具 注册进助手并默认需要审批。公网 http 携带 Bearer 令牌会被拒绝；跨主机重定向会剥离敏感头。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (t in listOf("http", "sse", "stdio")) {
+                            ClawPill(
+                                text = t,
+                                selected = mcpTransportInput == t,
+                                onClick = { mcpTransportInput = t },
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = mcpNameInput,
+                        onValueChange = { mcpNameInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("服务名称（≤32 字符）") }
+                    )
+                    if (mcpTransportInput == "stdio") {
+                        OutlinedTextField(
+                            value = mcpCommandInput,
+                            onValueChange = { mcpCommandInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("启动命令（含参数，支持引号）") }
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = mcpUrlInput,
+                            onValueChange = { mcpUrlInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(if (mcpTransportInput == "sse") "SSE 地址（…/sse）" else "MCP 地址（https://… 或本机 http://…）") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = mcpTokenInput,
+                        onValueChange = { mcpTokenInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Bearer 令牌（可空；仅保存在 Keystore）") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    )
+                    if (mcpClientConfigs.isNotEmpty()) {
+                        Text(
+                            "已配置服务（保存并连接后会重新连接）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        mcpClientConfigs.forEach { cfg ->
+                            val status = mcpClientStatuses[cfg.name]
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "${cfg.name} · ${cfg.transport} · ${status?.state?.wire ?: "未连接"}" +
+                                        (status?.tools?.takeIf { it > 0 }?.let { " · $it 个工具" } ?: "") +
+                                        (status?.error?.let { " · ${it.take(60)}" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ClawPill(text = "移除", selected = false, onClick = { viewModel.removeMcpClientServer(cfg.name) })
+                            }
+                        }
+                    }
+                }
             }
         )
     }

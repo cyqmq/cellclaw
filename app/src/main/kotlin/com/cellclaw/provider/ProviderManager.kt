@@ -195,7 +195,49 @@ class ProviderManager @Inject constructor(
             is OpenRouterProvider -> provider.configure(apiKey, model)
         }
     }
+
+    /**
+     * 为子代理创建独立的 Provider 实例（不与主对话共享可变配置，避免并发时模型/密钥互相覆盖）。
+     * modelIdOrConfigId 为空 → 当前默认模型（旧版单供应商配置也可用）；否则按模型配置 id / modelId / 备注名查找。
+     */
+    fun newProviderForModel(modelIdOrConfigId: String?): SubAgentProviderHandle {
+        if (!modelIdOrConfigId.isNullOrBlank()) {
+            val wanted = modelIdOrConfigId.trim()
+            val model = modelRepository.models().firstOrNull {
+                it.id == wanted || it.modelId == wanted || it.displayName == wanted
+            } ?: throw ProviderException("找不到子代理模型：$wanted")
+            val provider = when (model.apiFormat) {
+                "anthropic" -> AnthropicProvider()
+                "gemini" -> GeminiProvider()
+                else -> OpenAIProvider()
+            }
+            configureModel(provider, model)
+            return SubAgentProviderHandle(provider, "${model.providerType}:${model.modelId}")
+        }
+        val active = modelRepository.activeModel()
+        if (active != null) {
+            val provider = when (active.apiFormat) {
+                "anthropic" -> AnthropicProvider()
+                "gemini" -> GeminiProvider()
+                else -> OpenAIProvider()
+            }
+            configureModel(provider, active)
+            return SubAgentProviderHandle(provider, "${active.providerType}:${active.modelId}")
+        }
+        val type = appConfig.providerType
+        val provider: Provider = when (type) {
+            "anthropic" -> AnthropicProvider()
+            "gemini" -> GeminiProvider()
+            "openrouter" -> OpenRouterProvider()
+            else -> OpenAIProvider()
+        }
+        configureProvider(type, provider)
+        val model = com.cellclaw.model.ModelCompatibility.resolvedModelId(type, appConfig.model)
+        return SubAgentProviderHandle(provider, "$type:$model")
+    }
 }
+
+data class SubAgentProviderHandle(val provider: Provider, val modelLabel: String)
 
 data class ProviderInfo(
     val type: String,

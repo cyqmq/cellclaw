@@ -88,6 +88,7 @@ class AppAutomateTool @Inject constructor(
     private val overlayVisibility: OverlayVisibilityController
 ) : Tool {
     override val name = "app.automate"
+    override val capability = com.cellclaw.capability.ToolCapability.SCREEN_OPERATION
     override val description = """Automate actions in other apps using AccessibilityService.
 Actions: tap (by text or coordinates), type (into focused field), swipe (left/right/up/down for card swiping), scroll (up/down), back, home, find_element.
 Requires accessibility permission enabled in system settings."""
@@ -150,6 +151,7 @@ class ScreenReadTool @Inject constructor(
     @ApplicationContext private val context: Context
 ) : Tool {
     override val name = "screen.read"
+    override val capability = com.cellclaw.capability.ToolCapability.SCREEN_OPERATION
     override val description = """Read the current screen content of whatever app is in the foreground.
 Returns all visible text, buttons, and UI elements with their positions.
 Use this to understand what's on screen before deciding what action to take."""

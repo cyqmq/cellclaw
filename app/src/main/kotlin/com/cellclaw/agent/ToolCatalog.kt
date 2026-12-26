@@ -69,6 +69,10 @@ object ToolCatalog {
         ToolMeta("knowledge.search", "查询本地资料", "从本地资料库检索片段并返回带编号的证据", ToolCategory.READ, ToolRisk.LOW),
         ToolMeta("knowledge.add", "保存到本地资料", "把用户提供的文本保存到本地资料库供后续检索引用", ToolCategory.FILES, ToolRisk.MEDIUM),
         ToolMeta("vault.manage", "保险库（只写）", "保存密码/密钥但永不回读；仅可列出、删除或校验候选值", ToolCategory.READ, ToolRisk.MEDIUM),
+        ToolMeta("spawn_agent", "派发子代理", "按模板（助手/模型/工具白名单/审批策略/最大轮次/超时）在后台启动子代理，长活转交后可继续对话", ToolCategory.OTHER, ToolRisk.MEDIUM),
+        ToolMeta("wait_agent", "等待子代理", "等待子代理完成并取回结果（有限超时，不会无限阻塞）", ToolCategory.READ, ToolRisk.LOW),
+        ToolMeta("list_agents", "查看子代理", "列出运行中与已完成的子代理及结果摘要", ToolCategory.READ, ToolRisk.LOW),
+        ToolMeta("cancel_agent", "取消子代理", "终止运行中的子代理", ToolCategory.READ, ToolRisk.LOW),
         ToolMeta("heartbeat.context", "获取后台上下文", "读取定时任务所需的当前设备上下文", ToolCategory.READ, ToolRisk.LOW)
     )
 

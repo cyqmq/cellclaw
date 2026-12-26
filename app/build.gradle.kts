@@ -24,8 +24,8 @@ android {
         applicationId = "com.cyqmq.cellclaw"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.12.0"
+        versionCode = 28
+        versionName = "0.13.0"
         testInstrumentationRunner = "com.cellclaw.test.HiltTestRunner"
 
         buildConfigField("String", "GEMINI_API_KEY",

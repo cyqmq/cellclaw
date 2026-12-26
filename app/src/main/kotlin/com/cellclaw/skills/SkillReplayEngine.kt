@@ -11,6 +11,7 @@ import com.cellclaw.service.AccessibilityBridge
 import com.cellclaw.tools.ToolInputValidator
 import com.cellclaw.tools.ToolRegistry
 import com.cellclaw.tools.ToolResult
+import com.cellclaw.capability.CapabilityGate
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -151,7 +152,8 @@ sealed class SkillReplayOutcome {
 @Singleton
 class SkillReplayEngine @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val toolRegistry: ToolRegistry
+    private val toolRegistry: ToolRegistry,
+    private val capabilityGate: CapabilityGate
 ) {
     suspend fun execute(
         skill: Skill,
@@ -229,6 +231,16 @@ class SkillReplayEngine @Inject constructor(
                     val validationError = ToolInputValidator.validate(toolName, resolvedParams)
                     if (validationError != null) {
                         results.add(ToolResult.error(validationError))
+                        if (action.required) break
+                        continue
+                    }
+                    val capabilityDecision = capabilityGate.check(tool.capability)
+                    if (!capabilityDecision.allowed) {
+                        results.add(
+                            ToolResult.error(
+                                "capability_blocked:${capabilityDecision.blockedReason?.wire}: ${capabilityDecision.message}"
+                            )
+                        )
                         if (action.required) break
                         continue
                     }

@@ -14,6 +14,10 @@ import com.cellclaw.notifications.NotificationStore
 import com.cellclaw.notifications.SharedPrefsFeedbackPersistence
 import com.cellclaw.agent.RateLimitStore
 import com.cellclaw.agent.SharedPrefsRateLimitStore
+import com.cellclaw.agent.subagent.AndroidSubAgentResultNotifier
+import com.cellclaw.agent.subagent.ProviderSubAgentLlm
+import com.cellclaw.agent.subagent.SubAgentLlm
+import com.cellclaw.agent.subagent.SubAgentResultNotifier
 import com.cellclaw.security.FieldCipher
 import com.cellclaw.security.KeystoreFieldCipher
 import com.cellclaw.provider.AnthropicProvider
@@ -85,6 +89,14 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideSubAgentLlm(impl: ProviderSubAgentLlm): SubAgentLlm = impl
+
+    @Provides
+    @Singleton
+    fun provideSubAgentResultNotifier(impl: AndroidSubAgentResultNotifier): SubAgentResultNotifier = impl
+
+    @Provides
+    @Singleton
     fun provideAnthropicProvider(): AnthropicProvider = AnthropicProvider()
 
     @Provides
@@ -138,7 +150,11 @@ object AppModule {
         heartbeatContext: HeartbeatContextTool,
         knowledgeSearch: KnowledgeSearchTool,
         knowledgeAdd: KnowledgeAddTool,
-        vaultTool: VaultTool
+        vaultTool: VaultTool,
+        spawnAgent: SpawnAgentTool,
+        waitAgent: WaitAgentTool,
+        listAgents: ListAgentsTool,
+        cancelAgent: CancelAgentTool
     ): ToolRegistry {
         return ToolRegistry().apply {
             register(
@@ -163,7 +179,8 @@ object AppModule {
                 messagingOpen, messagingRead, messagingReply,
                 heartbeatContext,
                 knowledgeSearch, knowledgeAdd,
-                vaultTool
+                vaultTool,
+                spawnAgent, waitAgent, listAgents, cancelAgent
             )
         }
     }

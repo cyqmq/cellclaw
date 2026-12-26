@@ -3,6 +3,7 @@ package com.cellclaw.tools
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import com.cellclaw.capability.ToolCapability
 
 /**
  * Base interface for all CellClaw tools that the AI agent can invoke.
@@ -16,6 +17,9 @@ interface Tool {
 
     /** JSON Schema describing the tool's parameters */
     val parameters: ToolParameters
+
+    /** 工具所需能力档位；默认标准能力（不需要无障碍/Shizuku/Root） */
+    val capability: ToolCapability get() = ToolCapability.STANDARD
 
     /** Execute the tool with the given parameters */
     suspend fun execute(params: JsonObject): ToolResult

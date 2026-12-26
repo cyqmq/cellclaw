@@ -81,6 +81,7 @@ class CheckpointStore @Inject constructor(
     @ApplicationContext context: Context
 ) {
     private val prefs = context.getSharedPreferences("cellclaw_checkpoint", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
 
     fun save(conversationId: String, checkpoint: AgentCheckpoint) {
         if (conversationId.isBlank()) return
@@ -94,10 +95,43 @@ class CheckpointStore @Inject constructor(
         return CheckpointJson.decodeLenient(prefs.getString(key(conversationId), null))
     }
 
+    /** 仅清除检查点状态（工具进度等）；压缩摘要保存在独立 key 中，继续复用。 */
     fun clear(conversationId: String) {
         if (conversationId.isBlank()) return
         prefs.edit().remove(key(conversationId)).apply()
     }
 
+    /** 已存检查点摘要：run 内压缩与手动压缩共用，重启后仍可复用。 */
+    fun saveSummary(conversationId: String, summary: StoredCompactionSummary) {
+        if (conversationId.isBlank()) return
+        runCatching {
+            prefs.edit()
+                .putString(summaryKey(conversationId), json.encodeToString(StoredCompactionSummary.serializer(), summary))
+                .apply()
+        }
+    }
+
+    fun loadSummary(conversationId: String): StoredCompactionSummary? {
+        if (conversationId.isBlank()) return null
+        val raw = prefs.getString(summaryKey(conversationId), null) ?: return null
+        return runCatching { json.decodeFromString(StoredCompactionSummary.serializer(), raw) }.getOrNull()
+    }
+
+    fun clearSummary(conversationId: String) {
+        if (conversationId.isBlank()) return
+        prefs.edit().remove(summaryKey(conversationId)).apply()
+    }
+
+    fun clearAllSummaries() {
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith(SUMMARY_PREFIX) }.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     private fun key(conversationId: String) = "cp_$conversationId"
+    private fun summaryKey(conversationId: String) = "$SUMMARY_PREFIX$conversationId"
+
+    companion object {
+        private const val SUMMARY_PREFIX = "summary_"
+    }
 }

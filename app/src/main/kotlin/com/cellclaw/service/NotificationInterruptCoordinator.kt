@@ -3,6 +3,7 @@ package com.cellclaw.service
 import android.util.Log
 import com.cellclaw.agent.AgentLoop
 import com.cellclaw.config.AppConfig
+import com.cellclaw.crash.Breadcrumbs
 import com.cellclaw.notifications.BatchClearRequest
 import com.cellclaw.notifications.CapturedNotification
 import com.cellclaw.notifications.ClearGateResult
@@ -69,6 +70,7 @@ class NotificationInterruptCoordinator @Inject constructor(
     )
 
     fun onCaptured(notification: CapturedNotification) {
+        Breadcrumbs.add("notif.capture pkg=${notification.packageName} level=${notification.importance.wire}")
         store.add(notification)
         if (notification.packageName in CellClawNotificationListener.triggerApps) {
             batcher.submit(notification)
@@ -143,6 +145,7 @@ class NotificationInterruptCoordinator @Inject constructor(
                 clock = System::currentTimeMillis
             )
             val record = engine.decide(notification, evidenceEnabled = evidenceEnabled)
+            Breadcrumbs.add("notif.decision action=${record.action.wire} code=${record.reasonCode}")
             when (record.action) {
                 InterruptAction.REPLACED -> {
                     store.markState(notification.id, InterruptionState.REPLACED, record.id, record.summary)

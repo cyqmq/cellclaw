@@ -245,6 +245,16 @@ class AppConfig @Inject constructor(
         get() = prefs.getString("mcp_access_token", "") ?: ""
         set(value) = prefs.edit().putString("mcp_access_token", value).apply()
 
+    /** 能力档位锁：STANDARD / ACCESSIBILITY / SHIZUKU / ROOT；显式锁定最高档，绝不静默提权 */
+    var capabilityTierLock: String
+        get() = prefs.getString("capability_tier_lock", "ACCESSIBILITY") ?: "ACCESSIBILITY"
+        set(value) = prefs.edit().putString("capability_tier_lock", value).apply()
+
+    /** MCP 客户端配置（JSON 数组，不含明文令牌；令牌存 SecureKeyStore） */
+    var mcpClientServers: String
+        get() = prefs.getString("mcp_client_servers", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("mcp_client_servers", value).apply()
+
     fun ensureMcpAccessToken(): String {
         val existing = mcpAccessToken
         if (existing.isNotBlank()) return existing

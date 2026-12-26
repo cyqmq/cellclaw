@@ -93,6 +93,7 @@ class AutonomyPolicy @Inject constructor() {
             "sensor.read", "notification.send",
             "browser.search", "browser.open", "screen.read",
             "vision.analyze", "knowledge.search",
+            "wait_agent", "list_agents", "cancel_agent",
             "heartbeat.context"
         )
 

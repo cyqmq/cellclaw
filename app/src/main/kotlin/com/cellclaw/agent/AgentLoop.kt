@@ -4,8 +4,11 @@ import android.util.Log
 import com.cellclaw.approval.ApprovalQueue
 import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.approval.ApprovalResult
+import com.cellclaw.capability.CapabilityGate
+import com.cellclaw.capability.ToolCapability
 import com.cellclaw.config.AppConfig
 import com.cellclaw.config.Identity
+import com.cellclaw.crash.Breadcrumbs
 import com.cellclaw.memory.ConversationStore
 import com.cellclaw.memory.EvidencePolicy
 import com.cellclaw.memory.KnowledgeHit
@@ -33,7 +36,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -58,7 +63,8 @@ class AgentLoop @Inject constructor(
     private val checkpointStore: CheckpointStore,
     private val openRouterQuotaClient: OpenRouterQuotaClient,
     private val skillReplayEngine: SkillReplayEngine,
-    private val skillGateStore: SkillGateStore
+    private val skillGateStore: SkillGateStore,
+    private val capabilityGate: CapabilityGate
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
@@ -202,12 +208,58 @@ class AgentLoop @Inject constructor(
         currentSkill = null
         _state.value = AgentState.IDLE
         checkpointStore.clear(conversationStore.currentId())
+        checkpointStore.clearSummary(conversationStore.currentId())
         skillGateStore.clear()
         scope.launch {
             conversationStore.clearCurrentConversation()
             loadStoredHistory()
             _events.emit(AgentEvent.ConversationChanged(conversationStore.currentId()))
         }
+    }
+
+    /**
+     * 手动压缩当前对话：与 run 内压缩共用 ContextCompactor 与已存检查点摘要（同一套切法）。
+     * 只更新摘要与规划，不删除 ConversationStore 中的原始消息。
+     */
+    suspend fun compactCurrentConversation(): String {
+        if (_state.value != AgentState.IDLE) {
+            return "助手正在运行，暂时不能手动压缩；运行中的请求会自动使用同一套压缩规划。"
+        }
+        val conversationId = conversationStore.currentId()
+        val history = conversationHistory.toList()
+        if (history.size <= ContextCompactor.KEEP_TAIL) {
+            return "当前对话较短（${history.size} 条），无需压缩。"
+        }
+        val model = providerManager.activeModelConfig()
+        val systemPrompt = buildString {
+            append(identity.buildSystemPrompt(toolRegistry, includeSensitiveMemory = true))
+            append(skillRegistry.buildSkillsPrompt())
+        }
+        val plan = ContextCompactor.plan(
+            history = history,
+            existing = checkpointStore.loadSummary(conversationId),
+            contextLength = model?.contextLength ?: 0,
+            maxOutputTokens = 4096,
+            systemPrompt = systemPrompt,
+            keepTail = ContextCompactor.KEEP_TAIL
+        )
+        if (!plan.compacted) {
+            return "当前历史都在保留范围内，或切点无法落在安全的用户轮边界（不会切在工具结果上），本次无需压缩。"
+        }
+        if (plan.summaryChanged) {
+            checkpointStore.saveSummary(
+                conversationId,
+                StoredCompactionSummary(
+                    text = plan.summary,
+                    coveredMessages = plan.coveredMessages,
+                    updatedAt = System.currentTimeMillis(),
+                    totalMessages = history.size
+                )
+            )
+        }
+        Breadcrumbs.add("compact.manual dropped=${plan.newlyCompacted} kept=${plan.keptMessages}")
+        return "已压缩 ${plan.coveredMessages} 条早期消息（本次新折叠 ${plan.newlyCompacted} 条），保留末尾 ${plan.keptMessages} 条原文。" +
+            "摘要已存入检查点，后续自动压缩会继续复用；原始消息记录未被删除。"
     }
 
     /**
@@ -496,12 +548,30 @@ class AgentLoop @Inject constructor(
 
             val contextModel = if (forceLocalTurn) providerManager.findLocalModel() else activeModel
             val activeContextLength = contextModel?.contextLength ?: 0
-            val requestMessages = ContextBudget.trimHistory(
-                conversationHistory.toList(),
+            // 压缩规划：末尾 KEEP_TAIL 条保原文、切点只落在安全用户轮边界、复用已存检查点摘要
+            val compactionPlan = ContextCompactor.plan(
+                history = conversationHistory.toList(),
+                existing = checkpointStore.loadSummary(conversationId),
                 contextLength = activeContextLength,
                 maxOutputTokens = 4096,
-                systemPrompt = systemPrompt
+                systemPrompt = systemPrompt,
+                keepTail = ContextCompactor.KEEP_TAIL
             )
+            if (compactionPlan.summaryChanged && !heartbeatRun) {
+                checkpointStore.saveSummary(
+                    conversationId,
+                    StoredCompactionSummary(
+                        text = compactionPlan.summary,
+                        coveredMessages = compactionPlan.coveredMessages,
+                        updatedAt = System.currentTimeMillis(),
+                        totalMessages = conversationHistory.size
+                    )
+                )
+            }
+            if (compactionPlan.compacted) {
+                Breadcrumbs.add("compact.auto dropped=${compactionPlan.newlyCompacted} kept=${compactionPlan.keptMessages}")
+            }
+            val requestMessages = compactionPlan.messages
             val request = CompletionRequest(
                 systemPrompt = systemPrompt,
                 messages = requestMessages,
@@ -513,6 +583,7 @@ class AgentLoop @Inject constructor(
             } else {
                 request
             }
+            Breadcrumbs.add("llm.request step=$iterations msgs=${requestMessages.size}")
             // 证据模式或本地模型（需要解析围栏工具调用）先缓冲文本
             val localTurn = !activeIsCloud || forceLocalTurn
             val suppressStreaming = heartbeatRun || evidenceSearchPerformed || localTurn
@@ -713,6 +784,40 @@ class AgentLoop @Inject constructor(
                         continue
                     }
 
+                    // 能力档位门：锁定档位不足 → tier_locked（提示显式提升档位）；档位足够但权限未就绪 → missing_permission
+                    val toolCapability = toolRegistry.get(call.name)?.capability ?: ToolCapability.STANDARD
+                    val capabilityDecision = capabilityGate.check(toolCapability)
+                    if (!capabilityDecision.allowed) {
+                        Breadcrumbs.add("capability.block ${call.name} reason=${capabilityDecision.blockedReason?.wire}")
+                        val blockedText = TaintPolicy.fence(
+                            fenceNonce, call.name,
+                            buildJsonObject {
+                                put("blocked", true)
+                                put("blocked_reason", capabilityDecision.blockedReason?.wire ?: "blocked")
+                                put("message", capabilityDecision.message)
+                            }.toString()
+                        )
+                        toolResults.add(ContentBlock.ToolResult(call.id, blockedText, isError = true))
+                        toolSummaries.add("能力档位拦截「${ToolCatalog.meta(call.name).title}」：${capabilityDecision.blockedReason?.wire}")
+                        checkpointResults.add(CheckpointToolResult(call.id, blockedText, true))
+                        if (!heartbeatRun) {
+                            checkpointStore.save(
+                                conversationId,
+                                AgentCheckpoint(
+                                    phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                                    step = iterations,
+                                    model = modelLabel,
+                                    pending = toolCalls.drop(callIndex + 1).map {
+                                        CheckpointToolCall(it.id, it.name, it.input.toString())
+                                    },
+                                    completedResults = checkpointResults
+                                )
+                            )
+                        }
+                        if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
+                        continue
+                    }
+
                     // Taint：本轮读过外部内容后，危险/外向工具需强制确认；无人值守直接拒绝
                     val taintedDanger = taintedByExternalData && TaintPolicy.isDangerous(call.name)
                     if (taintedDanger && heartbeatRun) {
@@ -755,11 +860,13 @@ class AgentLoop @Inject constructor(
                     }
 
                     // Execute
+                    Breadcrumbs.add("tool.exec ${call.name} step=$iterations")
                     val result = try {
                         tool.execute(call.input)
                     } catch (e: Exception) {
                         ToolResult.error("Execution failed: ${e.message}")
                     }
+                    Breadcrumbs.add("tool.done ${call.name} ok=${result.success}")
 
                     val rawResult = if (result.success) {
                         result.data?.toString() ?: "Success"

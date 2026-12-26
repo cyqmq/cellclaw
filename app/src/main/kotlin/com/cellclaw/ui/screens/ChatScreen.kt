@@ -456,6 +456,14 @@ fun ChatScreen(
                                 )
                                 if (messages.isNotEmpty()) {
                                     DropdownMenuItem(
+                                        text = { Text("压缩历史上下文", style = MaterialTheme.typography.titleSmall) },
+                                        leadingIcon = { Icon(Icons.Rounded.Compress, null, tint = MaterialTheme.colorScheme.primary) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.compactConversation()
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("清空当前对话", style = MaterialTheme.typography.titleSmall) },
                                         leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null, tint = MaterialTheme.colorScheme.tertiary) },
                                         onClick = {

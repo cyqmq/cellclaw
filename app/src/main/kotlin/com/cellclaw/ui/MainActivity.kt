@@ -448,6 +448,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateManager.onHostResume()
+        com.cellclaw.crash.CrashGuard.setCustomData("screen", "main")
+        com.cellclaw.crash.Breadcrumbs.add("main.resume")
     }
 
     override fun onNewIntent(intent: Intent) {

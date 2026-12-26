@@ -14,6 +14,7 @@ class EmailSendTool @Inject constructor(
     @ApplicationContext private val context: Context
 ) : Tool {
     override val name = "email.send"
+    override val capability = com.cellclaw.capability.ToolCapability.SCREEN_OPERATION
     override val description = "Send an email via Gmail. Opens Gmail compose, fills in the fields, and automatically taps Send."
     override val parameters = ToolParameters(
         properties = mapOf(

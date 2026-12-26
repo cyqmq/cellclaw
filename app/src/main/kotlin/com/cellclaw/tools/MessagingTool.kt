@@ -102,6 +102,7 @@ class MessagingReadTool @Inject constructor(
     @ApplicationContext private val context: Context
 ) : Tool {
     override val name = "messaging.read"
+    override val capability = com.cellclaw.capability.ToolCapability.SCREEN_OPERATION
     override val description = """Read the current chat screen in a messaging app.
 Parses visible messages into a structured list with sender, text, and timestamp.
 Must have a chat open in the foreground."""
@@ -196,6 +197,7 @@ class MessagingReplyTool @Inject constructor(
     @ApplicationContext private val context: Context
 ) : Tool {
     override val name = "messaging.reply"
+    override val capability = com.cellclaw.capability.ToolCapability.SCREEN_OPERATION
     override val description = """Type and send a message in the currently open chat.
 Types the message into the input field and taps the send button.
 Must have a chat open in the foreground with a visible input field."""

@@ -9,6 +9,10 @@ import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.cellclaw.BuildConfig
+import com.cellclaw.crash.Breadcrumbs
+import com.cellclaw.crash.CrashGuard
+import com.cellclaw.mcp.McpClientManager
 import com.cellclaw.memory.SemanticMemory
 import com.cellclaw.service.NotificationMcpServer
 import com.cellclaw.update.UpdateCheckWorker
@@ -37,6 +41,9 @@ class CellClawApp : Application(), Configuration.Provider {
     @Inject
     lateinit var semanticMemory: SemanticMemory
 
+    @Inject
+    lateinit var mcpClientManager: McpClientManager
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var startedActivities = 0
@@ -48,12 +55,17 @@ class CellClawApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        CrashGuard.install(this)
+        CrashGuard.setCustomData("app_version", BuildConfig.VERSION_NAME)
+        Breadcrumbs.add("app.onCreate")
         trackForeground()
         createNotificationChannels()
+        CrashGuard.notifyPendingCrashIfNeeded(this)
         scheduleUpdateChecks()
         notificationMcpServer.syncWithConfig()
         appScope.launch {
             runCatching { semanticMemory.reencryptLegacyFacts() }
+            runCatching { mcpClientManager.refresh() }
         }
     }
 

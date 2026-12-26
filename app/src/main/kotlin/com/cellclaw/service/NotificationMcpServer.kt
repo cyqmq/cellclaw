@@ -3,6 +3,7 @@ package com.cellclaw.service
 import android.content.Context
 import android.util.Log
 import com.cellclaw.config.AppConfig
+import com.cellclaw.crash.Breadcrumbs
 import com.cellclaw.notifications.CapturedNotification
 import com.cellclaw.notifications.FeedbackLearning
 import com.cellclaw.notifications.FeedbackVote
@@ -107,6 +108,7 @@ class NotificationMcpServer @Inject constructor(
                 }
             }
             Log.i(TAG, "Notification MCP server started at http://$BIND_HOST:$PORT/mcp")
+            Breadcrumbs.add("mcp.server.start")
         } catch (e: Exception) {
             running = false
             serverSocket = null
@@ -159,6 +161,7 @@ class NotificationMcpServer @Inject constructor(
             val path = target.substringBefore('?')
             val query = parseQuery(target.substringAfter('?', ""))
             val origin = headers["origin"]
+            Breadcrumbs.add("mcp.req ${method.take(10)} ${path.take(40)}")
 
             // DNS rebinding 防护：只接受本机 Host 与白名单 Origin
             if (!McpGuard.hostAllowed(headers["host"]?.lowercase())) {
@@ -299,7 +302,7 @@ class NotificationMcpServer @Inject constructor(
                     }
                     putJsonObject("serverInfo") {
                         put("name", "cellclaw-notification-mcp")
-                        put("version", "0.12.0")
+                        put("version", "0.13.0")
                     }
                 }
                 RpcResponse(successBody(id, result), sessionId)

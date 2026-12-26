@@ -383,6 +383,15 @@ class ChatViewModel @Inject constructor(
         agentLoop.clearCurrentConversation()
     }
 
+    /** 手动压缩当前对话（与运行内自动压缩同一套切法），结果作为一条提示写进界面。 */
+    fun compactConversation() {
+        viewModelScope.launch {
+            val message = runCatching { agentLoop.compactCurrentConversation() }
+                .getOrElse { "压缩失败：${it.message ?: "未知错误"}" }
+            addMessage("tool", message)
+        }
+    }
+
     fun consumePendingPrompt() {
         savedStateHandle[KEY_PENDING_PROMPT] = null
     }

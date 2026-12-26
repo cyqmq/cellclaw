@@ -17,6 +17,7 @@ class ScreenCaptureTool @Inject constructor(
     private val overlayVisibility: OverlayVisibilityController
 ) : Tool {
     override val name = "screen.capture"
+    override val capability = com.cellclaw.capability.ToolCapability.SCREEN_OPERATION
     override val description = """Capture a screenshot of the current screen.
 Returns the file path to the saved PNG image. Optionally returns the base64-encoded image data.
 Use vision.analyze to analyze the screenshot content with AI."""

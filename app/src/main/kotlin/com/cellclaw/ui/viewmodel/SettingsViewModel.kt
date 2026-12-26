@@ -1,11 +1,20 @@
 package com.cellclaw.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.cellclaw.agent.AutonomyPolicy
 import com.cellclaw.agent.PermissionProfile
 import com.cellclaw.agent.ToolApprovalPolicy
+import com.cellclaw.capability.CapabilityGate
+import com.cellclaw.capability.CapabilitySnapshot
+import com.cellclaw.capability.CapabilityTier
 import com.cellclaw.config.AppConfig
 import com.cellclaw.config.SecureKeyStore
+import com.cellclaw.crash.CrashGuard
+import com.cellclaw.crash.CrashReport
+import com.cellclaw.mcp.McpClientManager
+import com.cellclaw.mcp.McpServerConfig
+import com.cellclaw.mcp.McpServerStatus
 import com.cellclaw.notifications.SerpApiSearcher
 import com.cellclaw.provider.ProviderInfo
 import com.cellclaw.provider.ProviderManager
@@ -16,6 +25,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
@@ -25,7 +35,9 @@ class SettingsViewModel @Inject constructor(
     private val autonomyPolicy: AutonomyPolicy,
     private val voiceManager: VoiceManager,
     private val notificationMcpServer: NotificationMcpServer,
-    private val secureKeyStore: SecureKeyStore
+    private val secureKeyStore: SecureKeyStore,
+    private val capabilityGate: CapabilityGate,
+    private val mcpClientManager: McpClientManager
 ) : ViewModel() {
 
     private val _permissionProfile = MutableStateFlow(
@@ -125,6 +137,17 @@ class SettingsViewModel @Inject constructor(
 
     private val _notificationAllowlist = MutableStateFlow(appConfig.notificationAllowlist)
     val notificationAllowlist: StateFlow<String> = _notificationAllowlist.asStateFlow()
+
+    private val _capabilityTierLock = MutableStateFlow(CapabilityTier.fromName(appConfig.capabilityTierLock))
+    val capabilityTierLock: StateFlow<CapabilityTier> = _capabilityTierLock.asStateFlow()
+
+    private val _capabilitySnapshot = MutableStateFlow(capabilityGate.snapshot())
+    val capabilitySnapshot: StateFlow<CapabilitySnapshot> = _capabilitySnapshot.asStateFlow()
+
+    val mcpClientStatuses: StateFlow<Map<String, McpServerStatus>> = mcpClientManager.statuses
+
+    private val _mcpClientConfigs = MutableStateFlow(mcpClientManager.loadConfigs())
+    val mcpClientConfigs: StateFlow<List<McpServerConfig>> = _mcpClientConfigs.asStateFlow()
 
     private val _availableModels = MutableStateFlow(modelsForProvider(_activeProvider.value))
     val availableModels: StateFlow<List<String>> = _availableModels.asStateFlow()
@@ -326,6 +349,56 @@ class SettingsViewModel @Inject constructor(
         appConfig.notificationAllowlist = allowlist
         _notificationBlocklist.value = blocklist
         _notificationAllowlist.value = allowlist
+    }
+
+    // ── 能力档位（显式锁定最高档，绝不静默提权）────────────────────────
+
+    fun refreshCapabilitySnapshot() {
+        _capabilitySnapshot.value = capabilityGate.snapshot()
+    }
+
+    fun setCapabilityTierLock(tier: CapabilityTier) {
+        appConfig.capabilityTierLock = tier.name
+        _capabilityTierLock.value = tier
+        refreshCapabilitySnapshot()
+    }
+
+    // ── 崩溃报告（下次启动读取 pending / 清除标记）─────────────────────
+
+    fun pendingCrashReport(): CrashReport? = CrashGuard.pendingReport()
+
+    fun clearCrashReport() {
+        CrashGuard.clearReport()
+    }
+
+    // ── MCP 客户端（http / sse / stdio）───────────────────────────────
+
+    fun refreshMcpClientConfigs() {
+        _mcpClientConfigs.value = mcpClientManager.loadConfigs()
+    }
+
+    fun refreshMcpClients() {
+        viewModelScope.launch {
+            runCatching { mcpClientManager.refresh() }
+            _mcpClientConfigs.value = mcpClientManager.loadConfigs()
+        }
+    }
+
+    fun saveMcpClientServer(name: String, transport: String, url: String, command: String, token: String) {
+        runCatching {
+            mcpClientManager.upsertServer(
+                McpServerConfig(name = name, transport = transport, url = url, command = command),
+                token = token
+            )
+        }
+        _mcpClientConfigs.value = mcpClientManager.loadConfigs()
+        refreshMcpClients()
+    }
+
+    fun removeMcpClientServer(name: String) {
+        runCatching { mcpClientManager.removeServer(name) }
+        _mcpClientConfigs.value = mcpClientManager.loadConfigs()
+        refreshMcpClients()
     }
 
     init {
