@@ -53,7 +53,6 @@ enum class HomeTab(val label: String, val icon: ImageVector) {
 fun HomeShell(
     versionName: String,
     initialMessage: String?,
-    onOpenFullSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSkills: () -> Unit,
     onOpenApprovals: () -> Unit,
@@ -63,7 +62,9 @@ fun HomeShell(
     onOpenProfile: () -> Unit,
     onOpenVoice: () -> Unit,
     onOpenDataSettings: () -> Unit,
-    onOpenQuickStart: () -> Unit
+    onOpenQuickStart: () -> Unit,
+    openSettingsRequest: Boolean = false,
+    onOpenSettingsRequestHandled: () -> Unit = {}
 ) {
     var tab by rememberSaveable { mutableStateOf(HomeTab.Shade) }
     val chatViewModel: ChatViewModel = hiltViewModel()
@@ -75,6 +76,14 @@ fun HomeShell(
     // 从技能页「试着运行」或历史页返回时，自动切到对话标签
     LaunchedEffect(pendingPrompt, pendingConversation) {
         if (pendingPrompt != null || pendingConversation != null) tab = HomeTab.Chat
+    }
+
+    // 从快速入门等二级页点「去设置」返回时，直接落到唯一的设置标签页
+    LaunchedEffect(openSettingsRequest) {
+        if (openSettingsRequest) {
+            tab = HomeTab.Settings
+            onOpenSettingsRequestHandled()
+        }
     }
 
     val navBottomDp = with(LocalDensity.current) {
@@ -91,7 +100,6 @@ fun HomeShell(
                 onOpenChat = { tab = HomeTab.Chat },
                 onOpenOverlay = { tab = HomeTab.Overlay },
                 onOpenSettingsTab = { tab = HomeTab.Settings },
-                onOpenFullSettings = onOpenFullSettings,
                 onOpenApprovals = onOpenApprovals,
                 onOpenModels = onOpenModels,
                 bottomInset = contentInset,
@@ -122,7 +130,6 @@ fun HomeShell(
 
             HomeTab.Settings -> HubSettingsScreen(
                 bottomInset = contentInset,
-                onOpenFullSettings = onOpenFullSettings,
                 onOpenModels = onOpenModels,
                 onOpenSkills = onOpenSkills,
                 onOpenApprovals = onOpenToolApprovals,

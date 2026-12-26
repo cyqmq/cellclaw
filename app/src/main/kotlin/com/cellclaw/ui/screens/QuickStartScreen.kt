@@ -95,7 +95,7 @@ fun QuickStartScreen(
                     index = "1",
                     icon = Icons.Rounded.Key,
                     title = "连接服务商",
-                    body = "在「设置 → 模型与服务 → 模型管理」添加一个模型，填入 API Token 并测试连接。",
+                    body = "在「设置 → AI 模型」点「我的模型」添加一个模型，填入 API Key 并测试连接。",
                     gradient = ClawAccents.gradientHero
                 )
                 StepCard(
@@ -109,7 +109,7 @@ fun QuickStartScreen(
                     index = "3",
                     icon = Icons.Rounded.Tune,
                     title = "选择使用方式",
-                    body = "仅应用内使用即可基础聊天；想要悬浮球 / 通知栏 / 识屏，去「设备能力与权限」开启。",
+                    body = "仅应用内使用即可基础聊天；想要悬浮球、通知栏提问或语音，去「设置 → 助手与通知」开启。",
                     gradient = ClawAccents.gradientDawn
                 )
                 StepCard(
@@ -128,7 +128,7 @@ fun QuickStartScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 ClawTonalButton(
-                    text = "去设备能力与权限",
+                    text = "去设置助手与通知",
                     onClick = onOpenSettings,
                     icon = Icons.Rounded.VerifiedUser,
                     modifier = Modifier.fillMaxWidth()

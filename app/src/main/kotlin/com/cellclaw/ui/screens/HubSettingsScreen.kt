@@ -1,10 +1,16 @@
 package com.cellclaw.ui.screens
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -16,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +41,7 @@ import androidx.core.content.ContextCompat
 import com.cellclaw.BuildConfig
 import com.cellclaw.agent.PermissionProfile
 import com.cellclaw.model.ProviderPresets
+import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccent
@@ -49,12 +57,11 @@ import com.cellclaw.ui.viewmodel.SettingsViewModel
  * 设置 · Shade 版（底部导航「设置」标签页）
  *
  * 大标题「设置」→ 主题色分组标签 → 墨灰卡片：AI 模型（主入口置顶）→ 外观与主题（颜色模式三选一 + 4 枚内置主题色圆形色板）
- * → 助手与通知 → 数据与关于。所有条目跳转到已有完整页面。
+ * → 助手与通知 → 数据与关于。这里是唯一的设置入口，不再保留第二个完整设置页。
  */
 @Composable
 fun HubSettingsScreen(
     bottomInset: Dp = 0.dp,
-    onOpenFullSettings: () -> Unit = {},
     onOpenModels: () -> Unit = {},
     onOpenSkills: () -> Unit = {},
     onOpenApprovals: () -> Unit = {},
@@ -73,12 +80,26 @@ fun HubSettingsScreen(
     val accentId by ThemeModeHolder.accent.collectAsState()
     val notificationReplyEnabled by viewModel.notificationReplyEnabled.collectAsState()
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
+    val autoStartOnBoot by viewModel.autoStartOnBoot.collectAsState()
+    val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
     val activeModel = modelList.find { it.id == activeModelId }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var awaitingOverlayGrant by remember { mutableStateOf(false) }
+    var hasNotificationPermission by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        if (granted) {
+            viewModel.setNotificationReplyEnabled(true)
+            refreshServiceNotification(context)
+        }
+    }
 
     fun enableOverlay() {
         viewModel.setOverlayEnabled(true)
@@ -103,6 +124,7 @@ fun HubSettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayGranted = Settings.canDrawOverlays(context)
+                hasNotificationPermission = isNotificationPermissionGranted(context)
                 modelViewModel.refresh()
                 if (awaitingOverlayGrant && overlayGranted) {
                     awaitingOverlayGrant = false
@@ -117,6 +139,7 @@ fun HubSettingsScreen(
     LaunchedEffect(Unit) {
         modelViewModel.refresh()
         overlayGranted = Settings.canDrawOverlays(context)
+        hasNotificationPermission = isNotificationPermissionGranted(context)
     }
 
     Box(
@@ -131,25 +154,15 @@ fun HubSettingsScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // 大标题
-            Row(
+            // 大标题（唯一设置页，右上角不再放第二个「完整设置」入口）
+            Text(
+                "设置",
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 22.dp, end = 16.dp, top = 18.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "设置",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f)
-                )
-                ClawIconButton(
-                    icon = Icons.Rounded.Tune,
-                    contentDescription = "完整设置（主题色、权限与备份）",
-                    onClick = onOpenFullSettings
-                )
-            }
+                    .padding(start = 22.dp, end = 16.dp, top = 18.dp, bottom = 4.dp)
+            )
 
             Column(
                 modifier = Modifier
@@ -376,7 +389,40 @@ fun HubSettingsScreen(
                         title = "通知栏提问",
                         subtitle = "在通知栏直接输入问题、查看回复",
                         checked = notificationReplyEnabled,
-                        onCheckedChange = { viewModel.setNotificationReplyEnabled(it) },
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                viewModel.setNotificationReplyEnabled(false)
+                                refreshServiceNotification(context)
+                            } else if (hasNotificationPermission) {
+                                viewModel.setNotificationReplyEnabled(true)
+                                refreshServiceNotification(context)
+                            } else {
+                                val activity = context.findActivity()
+                                val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (
+                                    activity == null ||
+                                        activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ||
+                                        !askedNotificationPermission
+                                    )
+                                if (canAsk) {
+                                    askedNotificationPermission = true
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    openNotificationSettings(context)
+                                }
+                            }
+                        },
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    ClawToggleRow(
+                        icon = Icons.Rounded.RestartAlt,
+                        title = "开机自启",
+                        subtitle = if (autoStartOnBoot) {
+                            "重启后自动启动后台服务，悬浮球与通知栏提问随即可用"
+                        } else {
+                            "重启后需打开应用才恢复后台；期间悬浮球与通知栏提问不可用"
+                        },
+                        checked = autoStartOnBoot,
+                        onCheckedChange = { viewModel.setAutoStartOnBoot(it) },
                         tint = MaterialTheme.colorScheme.primary
                     )
                     ClawToggleRow(
@@ -457,22 +503,23 @@ fun HubSettingsScreen(
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.Backup,
-                        title = "数据备份与恢复",
-                        subtitle = "导出 / 导入配置与个人资料（不含 API Key）",
+                        title = "数据备份与存储",
+                        subtitle = "导出 / 导入配置与个人资料（不含 API Key），清理缓存与会话",
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = onOpenDataSettings
                     )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Storage,
-                        title = "存储管理",
-                        subtitle = "缓存、会话与消息占用",
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = onOpenDataSettings
+                    ClawToggleRow(
+                        icon = Icons.Rounded.SystemUpdateAlt,
+                        title = "自动检查更新",
+                        subtitle = "打开应用时检查新版本，发现后弹窗提示，可忽略",
+                        checked = autoCheckUpdates,
+                        onCheckedChange = { viewModel.setAutoCheckUpdates(it) },
+                        tint = MaterialTheme.colorScheme.primary
                     )
                     ClawSettingRow(
                         icon = Icons.Rounded.Info,
                         title = "关于 CellClaw",
-                        subtitle = "版本、项目主页、开源协议",
+                        subtitle = "版本、更新检查、项目主页与开源协议",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         onClick = onOpenAbout,
                         showDivider = false
@@ -563,4 +610,40 @@ private fun openShadeSystemPage(context: Context, action: String) {
     runCatching {
         context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+}
+
+private fun isNotificationPermissionGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    } else {
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+    }
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+private fun refreshServiceNotification(context: Context) {
+    if (!CellClawService.isRunning) return
+    context.startService(
+        Intent(context, CellClawService::class.java).apply {
+            action = CellClawService.ACTION_REFRESH
+        }
+    )
 }

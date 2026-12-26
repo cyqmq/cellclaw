@@ -76,7 +76,6 @@ fun ShadeHomeScreen(
     onOpenChat: () -> Unit,
     onOpenOverlay: () -> Unit,
     onOpenSettingsTab: () -> Unit,
-    onOpenFullSettings: () -> Unit = {},
     onOpenApprovals: () -> Unit = {},
     onOpenModels: () -> Unit = {},
     bottomInset: Dp = 0.dp,

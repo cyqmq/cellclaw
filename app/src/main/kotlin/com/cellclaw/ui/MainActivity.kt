@@ -151,11 +151,13 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
-                        composable("home") {
+                        composable("home") { backStackEntry ->
+                            val openSettings by backStackEntry.savedStateHandle
+                                .getStateFlow("open_settings", false)
+                                .collectAsState()
                             HomeShell(
                                 versionName = BuildConfig.VERSION_NAME,
                                 initialMessage = pendingMessage,
-                                onOpenFullSettings = { navController.navigate("settings") },
                                 onOpenHistory = { navController.navigate("history") },
                                 onOpenSkills = { navController.navigate("skills") },
                                 onOpenApprovals = { navController.navigate("approvals") },
@@ -165,20 +167,11 @@ class MainActivity : ComponentActivity() {
                                 onOpenProfile = { navController.navigate("profile") },
                                 onOpenVoice = { navController.navigate("voice") },
                                 onOpenDataSettings = { navController.navigate("data_settings") },
-                                onOpenQuickStart = { navController.navigate("quickstart") }
-                            )
-                        }
-                        composable("chat") {
-                            ChatScreen(
-                                onNavigateToSettings = { navController.navigate("settings") },
-                                onNavigateToSkills = { navController.navigate("skills") },
-                                onNavigateToApprovals = { navController.navigate("approvals") },
-                                onNavigateToModels = { navController.navigate("model_settings") },
-                                onNavigateToHistory = { navController.navigate("history") },
-                                onNavigateToAbout = { navController.navigate("about") },
-                                onNavigateToToolApprovals = { navController.navigate("settings_approvals") },
-                                versionName = BuildConfig.VERSION_NAME,
-                                initialMessage = pendingMessage
+                                onOpenQuickStart = { navController.navigate("quickstart") },
+                                openSettingsRequest = openSettings,
+                                onOpenSettingsRequestHandled = {
+                                    backStackEntry.savedStateHandle["open_settings"] = false
+                                }
                             )
                         }
                         composable("history") {
@@ -204,27 +197,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
-                        composable("settings") {
-                            SettingsScreen(
-                                onBack = { navController.popBackStack() },
-                                onOpenModels = { navController.navigate("model_settings") },
-                                onOpenApprovals = { navController.navigate("settings_approvals") },
-                                onOpenAbout = { navController.navigate("about") },
-                                onOpenOverlayCustomize = { navController.navigate("overlay_settings") },
-                                onOpenProfile = { navController.navigate("profile") },
-                                onOpenVoice = { navController.navigate("voice") },
-                                onOpenDataSettings = { navController.navigate("data_settings") },
-                                onOpenQuickStart = { navController.navigate("quickstart") },
-                                onOpenSystemPermissions = {
-                                    this@MainActivity.startActivity(
-                                        Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.parse("package:${this@MainActivity.packageName}")
-                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }
-                            )
-                        }
                         composable("profile") {
                             ProfileScreen(onBack = { navController.popBackStack() })
                         }
@@ -238,7 +210,12 @@ class MainActivity : ComponentActivity() {
                             QuickStartScreen(
                                 onBack = { navController.popBackStack() },
                                 onOpenModels = { navController.navigate("model_settings") },
-                                onOpenSettings = { navController.navigate("settings") }
+                                onOpenSettings = {
+                                    navController.previousBackStackEntry
+                                        ?.savedStateHandle
+                                        ?.set("open_settings", true)
+                                    navController.popBackStack()
+                                }
                             )
                         }
                         composable("overlay_settings") {
