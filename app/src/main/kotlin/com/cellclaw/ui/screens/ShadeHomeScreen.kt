@@ -54,6 +54,8 @@ import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.service.receivers.NotificationActionReceiver
 import com.cellclaw.ui.components.*
+import com.cellclaw.ui.theme.StatusConnected
+import com.cellclaw.ui.theme.StatusPending
 import com.cellclaw.ui.viewmodel.ChatViewModel
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 import com.cellclaw.wakeword.WakeWordService
@@ -590,7 +592,7 @@ fun ShadeHomeScreen(
                             Text(
                                 "快捷提问",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
@@ -634,7 +636,7 @@ fun ShadeHomeScreen(
                         Text(
                             "最近对话",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
                         if (messages.isNotEmpty()) {
@@ -869,10 +871,10 @@ private fun OngoingAssistantCard(
     val stateColor = when {
         !modelReady -> MaterialTheme.colorScheme.onSurfaceVariant
         agentState == "thinking" || agentState == "executing_tools" -> MaterialTheme.colorScheme.primary
-        agentState == "waiting_approval" -> MaterialTheme.colorScheme.tertiary
+        agentState == "waiting_approval" -> StatusPending
         agentState == "error" -> MaterialTheme.colorScheme.error
         agentState == "paused" -> MaterialTheme.colorScheme.onSurfaceVariant
-        online -> MaterialTheme.colorScheme.secondary
+        online -> StatusConnected
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val body = when {

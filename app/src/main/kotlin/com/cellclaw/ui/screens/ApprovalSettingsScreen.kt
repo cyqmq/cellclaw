@@ -36,6 +36,8 @@ import com.cellclaw.agent.ToolMeta
 import com.cellclaw.agent.ToolRisk
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccents
+import com.cellclaw.ui.theme.StatusOnPending
+import com.cellclaw.ui.theme.StatusPending
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 
 /**
@@ -269,8 +271,6 @@ fun ApprovalSettingsScreen(
                                 ClawPrimaryButton(
                                     text = "恢复微调",
                                     onClick = { viewModel.restoreSnapshot() },
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -750,7 +750,7 @@ private fun ToolPolicyRow(
 ) {
     val container = when (meta.risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.32f)
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.26f)
+        ToolRisk.MEDIUM -> StatusPending.copy(alpha = 0.10f)
         ToolRisk.LOW -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     val border = when (meta.risk) {
@@ -759,12 +759,12 @@ private fun ToolPolicyRow(
     }
     val accentTint = when (meta.risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.error
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiary
+        ToolRisk.MEDIUM -> StatusPending
         ToolRisk.LOW -> MaterialTheme.colorScheme.secondary
     }
     val accentContainer = when (meta.risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer
+        ToolRisk.MEDIUM -> StatusPending.copy(alpha = 0.18f)
         ToolRisk.LOW -> MaterialTheme.colorScheme.secondaryContainer
     }
 
@@ -853,12 +853,12 @@ private fun PolicyChip(
 ) {
     val activeContainer = when (policy) {
         ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.primary
-        ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.tertiary
+        ToolApprovalPolicy.ASK -> StatusPending
         ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.error
     }
     val activeContent = when (policy) {
         ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.onPrimary
-        ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.onTertiary
+        ToolApprovalPolicy.ASK -> StatusOnPending
         ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.onError
     }
     Surface(
@@ -898,7 +898,7 @@ private fun policyIcon(policy: ToolApprovalPolicy) = when (policy) {
 @Composable
 private fun policyContainerColor(policy: ToolApprovalPolicy) = when (policy) {
     ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.primary
-    ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.tertiary
+    ToolApprovalPolicy.ASK -> StatusPending
     ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.error
 }
 

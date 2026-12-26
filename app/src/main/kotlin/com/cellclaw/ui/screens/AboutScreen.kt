@@ -62,14 +62,14 @@ fun AboutScreen(
         else -> "当前版本 v$version"
     }
     val updateTint = when (updateState) {
-        is UpdateState.Ready, is UpdateState.Available -> MaterialTheme.colorScheme.tertiary
+        is UpdateState.Ready, is UpdateState.Available -> MaterialTheme.colorScheme.primary
         is UpdateState.Failed -> MaterialTheme.colorScheme.error
         is UpdateState.UpToDate -> StatusConnected
         else -> MaterialTheme.colorScheme.primary
     }
     val updateContainer = when (updateState) {
         is UpdateState.Failed -> MaterialTheme.colorScheme.errorContainer
-        is UpdateState.Ready, is UpdateState.Available -> MaterialTheme.colorScheme.tertiaryContainer
+        is UpdateState.Ready, is UpdateState.Available -> MaterialTheme.colorScheme.primaryContainer
         is UpdateState.UpToDate -> StatusConnected.copy(alpha = 0.16f)
         else -> MaterialTheme.colorScheme.primaryContainer
     }

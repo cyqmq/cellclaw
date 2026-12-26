@@ -496,8 +496,8 @@ fun SettingsScreen(
                             {
                                 ClawTag(
                                     text = "高风险",
-                                    containerColor = StatusPending.copy(alpha = 0.16f),
-                                    contentColor = StatusPending
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                         } else null

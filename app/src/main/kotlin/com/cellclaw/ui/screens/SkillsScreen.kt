@@ -38,6 +38,7 @@ import com.cellclaw.skills.SkillCategories
 import com.cellclaw.skills.SkillRisk
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccents
+import com.cellclaw.ui.theme.StatusPending
 import com.cellclaw.ui.viewmodel.SkillsViewModel
 
 private data class SkillTemplate(
@@ -816,7 +817,7 @@ private fun categoryIcon(category: String) = when (category) {
 private fun SkillRiskBadge(risk: SkillRisk) {
     val (bg, fg) = when (risk) {
         SkillRisk.HIGH -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        SkillRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        SkillRisk.MEDIUM -> StatusPending.copy(alpha = 0.18f) to StatusPending
         SkillRisk.LOW -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(color = bg, shape = CircleShape) {
@@ -834,7 +835,7 @@ private fun SkillRiskBadge(risk: SkillRisk) {
 private fun ToolRiskBadge(risk: ToolRisk) {
     val (bg, fg) = when (risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        ToolRisk.MEDIUM -> StatusPending.copy(alpha = 0.18f) to StatusPending
         ToolRisk.LOW -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(color = bg, shape = CircleShape) {
@@ -858,8 +859,8 @@ private fun SkillSafetyStrip(skill: Skill) {
             fg = MaterialTheme.colorScheme.onErrorContainer
         }
         SkillRisk.MEDIUM -> {
-            bg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
-            fg = MaterialTheme.colorScheme.onTertiaryContainer
+            bg = StatusPending.copy(alpha = 0.14f)
+            fg = StatusPending
         }
         SkillRisk.LOW -> {
             bg = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1379,7 +1380,7 @@ private fun ToolPickerRow(
 ) {
     val accent = when (meta.risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.errorContainer
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.tertiaryContainer
+        ToolRisk.MEDIUM -> StatusPending to StatusPending.copy(alpha = 0.18f)
         ToolRisk.LOW -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer
     }
     Surface(

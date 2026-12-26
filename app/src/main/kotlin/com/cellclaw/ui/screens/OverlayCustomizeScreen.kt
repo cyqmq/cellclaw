@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cellclaw.R
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.components.*
+import com.cellclaw.ui.theme.StatusPending
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 
 /**
@@ -190,7 +191,7 @@ fun OverlayCustomizeScreen(
                                 context.stopService(Intent(context, OverlayService::class.java))
                             }
                         },
-                        tint = if (overlayEnabled && !overlayGranted) MaterialTheme.colorScheme.tertiary
+                        tint = if (overlayEnabled && !overlayGranted) StatusPending
                         else MaterialTheme.colorScheme.primary,
                         showDivider = false
                     )

@@ -48,7 +48,7 @@ import com.cellclaw.ui.viewmodel.SettingsViewModel
 /**
  * 设置 · Shade 版（底部导航「设置」标签页）
  *
- * 大标题「设置」→ 粉色分组标签 → 墨灰卡片：外观与主题（颜色模式三选一 + 4 枚内置主题色圆形色板）
+ * 大标题「设置」→ 主题色分组标签 → 墨灰卡片：AI 模型（主入口置顶）→ 外观与主题（颜色模式三选一 + 4 枚内置主题色圆形色板）
  * → 助手与通知 → 数据与关于。所有条目跳转到已有完整页面。
  */
 @Composable
@@ -312,7 +312,8 @@ fun HubSettingsScreen(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                     )
 
-                    // 内置主题色
+                    // 内置主题色（标题旁明确显示当前主题名）
+                    val currentAccent = ClawAccent.fromId(accentId)
                     Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -323,13 +324,23 @@ fun HubSettingsScreen(
                             )
                             Spacer(Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "内置主题色",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ClawTag(
+                                        text = "当前：${currentAccent.label}",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        icon = Icons.Rounded.Check
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "内置主题色",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    "点按色板立即切换整套配色",
+                                    "点按色板立即切换；主色统一用于开关、选中态与分组标题",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -343,7 +354,7 @@ fun HubSettingsScreen(
                             for (accent in ClawAccent.entries) {
                                 AccentSwatch(
                                     accent = accent,
-                                    selected = accent.id == accentId,
+                                    selected = accent.id == currentAccent.id,
                                     onClick = { ThemeModeHolder.setAccent(accent.id) }
                                 )
                             }
@@ -413,14 +424,14 @@ fun HubSettingsScreen(
                         icon = Icons.Rounded.Shield,
                         title = "权限模式与操作确认",
                         subtitle = profileSubtitle,
-                        tint = if (permissionProfile == PermissionProfile.FULL_AUTO) StatusPending else MaterialTheme.colorScheme.primary,
+                        tint = if (permissionProfile == PermissionProfile.FULL_AUTO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         onClick = onOpenApprovals,
                         trailing = if (permissionProfile == PermissionProfile.FULL_AUTO) {
                             {
                                 ClawTag(
                                     text = "高风险",
-                                    containerColor = StatusPending.copy(alpha = 0.16f),
-                                    contentColor = StatusPending
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                         } else null
@@ -491,49 +502,54 @@ private fun AccentSwatch(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val ringColor = if (selected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .clawPressable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 2.dp, vertical = 4.dp)
     ) {
+        // 选中：加粗主题色外环 + 留白间隙；未选中：细中性描边
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(64.dp)
                 .clip(CircleShape)
-                .background(accent.swatch)
-                .then(
-                    if (selected) Modifier.border(
-                        3.dp,
-                        MaterialTheme.colorScheme.primary,
-                        CircleShape
-                    ) else Modifier.border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        CircleShape
-                    )
-                ),
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = ringColor,
+                    shape = CircleShape
+                )
+                .padding(5.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF0E1318)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Check,
-                        contentDescription = "已选择",
-                        tint = accent.swatch,
-                        modifier = Modifier.size(16.dp)
-                    )
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(accent.swatch),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0E1318)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "当前主题：${accent.label}",
+                            tint = accent.swatch,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = accent.label,
             style = MaterialTheme.typography.bodySmall,

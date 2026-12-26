@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * CellClaw Shade 开关：宽胶囊轨道 + 平滑滑动的圆形滑块。
- * 开启时轨道为主题色、滑块为深墨色；关闭时轨道为墨灰、滑块为中性灰，无多余装饰。
+ * 开启时轨道为当前主题主色、滑块为同色相 onPrimary（深色模式深色、浅色模式白色）；
+ * 关闭时轨道为墨灰中性容器、滑块为中性灰。禁用时整体降低透明度，保留开关状态语义。
  */
 @Composable
 fun CellClawSwitch(
@@ -44,6 +45,7 @@ fun CellClawSwitch(
     )
     val thumbColor by animateColorAsState(
         targetValue = when {
+            !enabled && checked -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.55f)
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
             checked -> MaterialTheme.colorScheme.onPrimary
             else -> MaterialTheme.colorScheme.outline

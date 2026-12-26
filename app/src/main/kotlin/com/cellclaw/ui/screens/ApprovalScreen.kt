@@ -28,6 +28,7 @@ import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.approval.ApprovalResult
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccents
+import com.cellclaw.ui.theme.StatusPending
 import com.cellclaw.ui.viewmodel.ApprovalViewModel
 
 /**
@@ -148,12 +149,12 @@ private fun ApprovalCard(
     else MaterialTheme.colorScheme.surfaceContainerLow
     val badgeTint = when (meta.risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.error
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiary
+        ToolRisk.MEDIUM -> StatusPending
         ToolRisk.LOW -> MaterialTheme.colorScheme.primary
     }
     val badgeContainer = when (meta.risk) {
         ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer
+        ToolRisk.MEDIUM -> StatusPending.copy(alpha = 0.18f)
         ToolRisk.LOW -> MaterialTheme.colorScheme.primaryContainer
     }
 

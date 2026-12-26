@@ -55,6 +55,16 @@ enum class ClawAccent(val id: String, val label: String, val swatch: Color) {
     }
 }
 
+/**
+ * 单主色设计规范（v0.5.3）
+ * - 1 个强调色：每个主题只选一个 [ClawAccent]，primary / primaryContainer / tertiary 全部来自同一色相。
+ * - 1 套中性辅色：secondary 固定为跨主题不变的中性灰，不随主题互换色相。
+ * - 语义色独立：错误 / 高风险使用 ColorScheme.error，连接 / 待验证状态使用 [StatusColors]，
+ *   不借用 secondary / tertiary，因此换肤时不会跟着反转。
+ * - 对比度规则：深色模式 onPrimary 为同色相深色（与主色 ≥ 7:1、不使用近黑脏色），
+ *   浅色模式 onPrimary 固定白色（与主色 ≥ 4.5:1）；深色 primaryContainer 统一亮度，
+ *   保证四套主题的选中胶囊层级一致。
+ */
 private data class AccentTones(
     val darkPrimary: Color,
     val darkOnPrimary: Color,
@@ -67,38 +77,53 @@ private data class AccentTones(
 )
 
 private val MistTones = AccentTones(
-    darkPrimary = Color(0xFFA9DCE8), darkOnPrimary = Color(0xFF0A2A33),
-    darkPrimaryContainer = Color(0xFF1C3D47), darkOnPrimaryContainer = Color(0xFFCDEDF4),
-    lightPrimary = Color(0xFF2B6E80), lightOnPrimary = Color(0xFFFFFFFF),
-    lightPrimaryContainer = Color(0xFFC6E7EF), lightOnPrimaryContainer = Color(0xFF0A2B34)
+    darkPrimary = Color(0xFFA9DCE8), darkOnPrimary = Color(0xFF17444E),
+    darkPrimaryContainer = Color(0xFF23454D), darkOnPrimaryContainer = Color(0xFFCDECF3),
+    lightPrimary = Color(0xFF2E7889), lightOnPrimary = Color(0xFFFFFFFF),
+    lightPrimaryContainer = Color(0xFFC8E6EE), lightOnPrimaryContainer = Color(0xFF184B57)
 )
 
 private val BlushTones = AccentTones(
-    darkPrimary = Color(0xFFF2A9C0), darkOnPrimary = Color(0xFF3C1222),
-    darkPrimaryContainer = Color(0xFF43232F), darkOnPrimaryContainer = Color(0xFFFBD3E0),
-    lightPrimary = Color(0xFFA8446A), lightOnPrimary = Color(0xFFFFFFFF),
-    lightPrimaryContainer = Color(0xFFFAD3DF), lightOnPrimaryContainer = Color(0xFF3E0E22)
+    darkPrimary = Color(0xFFF2A9C0), darkOnPrimary = Color(0xFF54192C),
+    darkPrimaryContainer = Color(0xFF672E40), darkOnPrimaryContainer = Color(0xFFF3CDD9),
+    lightPrimary = Color(0xFFB9476C), lightOnPrimary = Color(0xFFFFFFFF),
+    lightPrimaryContainer = Color(0xFFF1D0DA), lightOnPrimaryContainer = Color(0xFF78233E)
 )
 
 private val SageTones = AccentTones(
-    darkPrimary = Color(0xFFB4D8AE), darkOnPrimary = Color(0xFF14280F),
-    darkPrimaryContainer = Color(0xFF243A26), darkOnPrimaryContainer = Color(0xFFD6EBCF),
-    lightPrimary = Color(0xFF47774A), lightOnPrimary = Color(0xFFFFFFFF),
-    lightPrimaryContainer = Color(0xFFD2EACB), lightOnPrimaryContainer = Color(0xFF10260F)
+    darkPrimary = Color(0xFFB4D8AE), darkOnPrimary = Color(0xFF1A4313),
+    darkPrimaryContainer = Color(0xFF264820), darkOnPrimaryContainer = Color(0xFFD3F3CD),
+    lightPrimary = Color(0xFF3B7D30), lightOnPrimary = Color(0xFFFFFFFF),
+    lightPrimaryContainer = Color(0xFFC9EBC3), lightOnPrimaryContainer = Color(0xFF1F5016)
 )
 
 private val IrisTones = AccentTones(
-    darkPrimary = Color(0xFFBDB5F1), darkOnPrimary = Color(0xFF1E1A44),
-    darkPrimaryContainer = Color(0xFF2C2A48), darkOnPrimaryContainer = Color(0xFFE4E0FB),
-    lightPrimary = Color(0xFF5C51A8), lightOnPrimary = Color(0xFFFFFFFF),
-    lightPrimaryContainer = Color(0xFFE3DFFB), lightOnPrimaryContainer = Color(0xFF1E1A44)
+    darkPrimary = Color(0xFFBDB5F1), darkOnPrimary = Color(0xFF2B206E),
+    darkPrimaryContainer = Color(0xFF40377A), darkOnPrimaryContainer = Color(0xFFD8D4F6),
+    lightPrimary = Color(0xFF6F61C3), lightOnPrimary = Color(0xFFFFFFFF),
+    lightPrimaryContainer = Color(0xFFD4D0F1), lightOnPrimaryContainer = Color(0xFF3B2C99)
 )
 
-private val SandTones = AccentTones(
-    darkPrimary = Color(0xFFE8C58F), darkOnPrimary = Color(0xFF3A2A10),
-    darkPrimaryContainer = Color(0xFF3A2E1C), darkOnPrimaryContainer = Color(0xFFF6E2C2),
-    lightPrimary = Color(0xFF8A5A16), lightOnPrimary = Color(0xFFFFFFFF),
-    lightPrimaryContainer = Color(0xFFF7E0BE), lightOnPrimaryContainer = Color(0xFF2E1F06)
+/** 中性辅色：不参与换肤，只承担次级文字、未选中标签与中性容器。 */
+private data class NeutralTones(
+    val secondary: Color,
+    val onSecondary: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color
+)
+
+private val NeutralDark = NeutralTones(
+    secondary = Color(0xFFB7C2CA),
+    onSecondary = Color(0xFF1A2228),
+    secondaryContainer = Color(0xFF2A343D),
+    onSecondaryContainer = Color(0xFFDDE5EA)
+)
+
+private val NeutralLight = NeutralTones(
+    secondary = Color(0xFF55636D),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFDEE6EB),
+    onSecondaryContainer = Color(0xFF1D272E)
 )
 
 private fun primaryTones(accent: ClawAccent): AccentTones = when (accent) {
@@ -108,32 +133,35 @@ private fun primaryTones(accent: ClawAccent): AccentTones = when (accent) {
     ClawAccent.Iris -> IrisTones
 }
 
-/** 额外的品牌暗色渐变：用于 Hero 卡片的底色，保持白字可读。 */
+/**
+ * 额外的深色渐变：只用于 Hero / 引导等深色底板，不携带第二强调色。
+ * Hero 卡片的柔光由当前 primary 叠加，因此换肤后底板仍是中性墨色、光晕跟随主色。
+ */
 object ClawAccents {
-    val gradientHero = listOf(Color(0xFF1B3C46), Color(0xFF121A20))
+    val gradientHero = listOf(Color(0xFF1D2530), Color(0xFF11161C))
     val gradientDawn = listOf(Color(0xFF40232F), Color(0xFF19141A))
     val gradientLagoon = listOf(Color(0xFF1A3833), Color(0xFF111B1B))
     val gradientSunset = listOf(Color(0xFF3E2E1D), Color(0xFF1B1612))
 }
 
-private fun clawDarkColors(accent: ClawAccent): androidx.compose.material3.ColorScheme {
+internal fun clawDarkColors(accent: ClawAccent): androidx.compose.material3.ColorScheme {
     val p = primaryTones(accent)
-    val s = if (accent == ClawAccent.Blush) MistTones else BlushTones
-    val t = SandTones
+    val n = NeutralDark
     return darkColorScheme(
         primary = p.darkPrimary,
         onPrimary = p.darkOnPrimary,
         primaryContainer = p.darkPrimaryContainer,
         onPrimaryContainer = p.darkOnPrimaryContainer,
         inversePrimary = p.lightPrimary,
-        secondary = s.darkPrimary,
-        onSecondary = s.darkOnPrimary,
-        secondaryContainer = s.darkPrimaryContainer,
-        onSecondaryContainer = s.darkOnPrimaryContainer,
-        tertiary = t.darkPrimary,
-        onTertiary = t.darkOnPrimary,
-        tertiaryContainer = t.darkPrimaryContainer,
-        onTertiaryContainer = t.darkOnPrimaryContainer,
+        secondary = n.secondary,
+        onSecondary = n.onSecondary,
+        secondaryContainer = n.secondaryContainer,
+        onSecondaryContainer = n.onSecondaryContainer,
+        // 同一主色的别名：不再引入第三种色相
+        tertiary = p.darkPrimary,
+        onTertiary = p.darkOnPrimary,
+        tertiaryContainer = p.darkPrimaryContainer,
+        onTertiaryContainer = p.darkOnPrimaryContainer,
         error = Color(0xFFF3A9A9),
         onError = Color(0xFF4C0F12),
         errorContainer = Color(0xFF4B2024),
@@ -160,24 +188,23 @@ private fun clawDarkColors(accent: ClawAccent): androidx.compose.material3.Color
     )
 }
 
-private fun clawLightColors(accent: ClawAccent): androidx.compose.material3.ColorScheme {
+internal fun clawLightColors(accent: ClawAccent): androidx.compose.material3.ColorScheme {
     val p = primaryTones(accent)
-    val s = if (accent == ClawAccent.Blush) MistTones else BlushTones
-    val t = SandTones
+    val n = NeutralLight
     return lightColorScheme(
         primary = p.lightPrimary,
         onPrimary = p.lightOnPrimary,
         primaryContainer = p.lightPrimaryContainer,
         onPrimaryContainer = p.lightOnPrimaryContainer,
         inversePrimary = p.darkPrimary,
-        secondary = s.lightPrimary,
-        onSecondary = s.lightOnPrimary,
-        secondaryContainer = s.lightPrimaryContainer,
-        onSecondaryContainer = s.lightOnPrimaryContainer,
-        tertiary = t.lightPrimary,
-        onTertiary = t.lightOnPrimary,
-        tertiaryContainer = t.lightPrimaryContainer,
-        onTertiaryContainer = t.lightOnPrimaryContainer,
+        secondary = n.secondary,
+        onSecondary = n.onSecondary,
+        secondaryContainer = n.secondaryContainer,
+        onSecondaryContainer = n.onSecondaryContainer,
+        tertiary = p.lightPrimary,
+        onTertiary = p.lightOnPrimary,
+        tertiaryContainer = p.lightPrimaryContainer,
+        onTertiaryContainer = p.lightOnPrimaryContainer,
         error = Color(0xFFB3262E),
         onError = Color(0xFFFFFFFF),
         errorContainer = Color(0xFFFFDAD9),

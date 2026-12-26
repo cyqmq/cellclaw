@@ -678,14 +678,14 @@ fun ClawSectionHeader(
     }
 }
 
-/** 分组小标签：参考设计里的粉色小标题（「外观与主题」「安装设置」）。 */
+/** 分组小标签：始终跟随当前主题的主色，不再借用会随主题交换的辅色。 */
 @Composable
 fun ShadeSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.secondary,
+        color = MaterialTheme.colorScheme.primary,
         modifier = modifier.padding(start = 8.dp, top = 16.dp, bottom = 8.dp)
     )
 }
