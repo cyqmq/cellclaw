@@ -9,7 +9,13 @@ import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.cellclaw.memory.SemanticMemory
+import com.cellclaw.service.NotificationMcpServer
 import com.cellclaw.update.UpdateCheckWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.cellclaw.update.UpdateManager
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -25,6 +31,14 @@ class CellClawApp : Application(), Configuration.Provider {
     @Inject
     lateinit var updateManager: UpdateManager
 
+    @Inject
+    lateinit var notificationMcpServer: NotificationMcpServer
+
+    @Inject
+    lateinit var semanticMemory: SemanticMemory
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private var startedActivities = 0
 
     override val workManagerConfiguration: Configuration
@@ -37,6 +51,10 @@ class CellClawApp : Application(), Configuration.Provider {
         trackForeground()
         createNotificationChannels()
         scheduleUpdateChecks()
+        notificationMcpServer.syncWithConfig()
+        appScope.launch {
+            runCatching { semanticMemory.reencryptLegacyFacts() }
+        }
     }
 
     private fun trackForeground() {

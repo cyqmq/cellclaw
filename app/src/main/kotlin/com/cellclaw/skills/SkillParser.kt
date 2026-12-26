@@ -45,7 +45,8 @@ data class Skill(
     val denyPackages: List<String> = emptyList(),
     val deviceId: String? = null,
     val sourceHash: String = "",
-    val source: String = "local"
+    val source: String = "local",
+    val hashVerified: Boolean = false
 ) {
     val primaryTrigger: String get() = triggers.firstOrNull().orEmpty()
 
@@ -104,6 +105,8 @@ class SkillParser @Inject constructor() {
         var mode = SkillMode.AGENT
         var fallback = SkillFallback.SOFT
         var deviceId: String? = null
+        var source = "local"
+        var sourceHash = ""
         var allowPackages: List<String> = emptyList()
         var denyPackages: List<String> = emptyList()
         val description = StringBuilder()
@@ -150,6 +153,12 @@ class SkillParser @Inject constructor() {
                 }
                 trimmed.startsWith("device_id:") -> {
                     deviceId = trimmed.removePrefix("device_id:").trim().ifBlank { null }
+                }
+                trimmed.startsWith("source_hash:") -> {
+                    sourceHash = trimmed.removePrefix("source_hash:").trim()
+                }
+                trimmed.startsWith("source:") -> {
+                    source = trimmed.removePrefix("source:").trim().ifBlank { "local" }
                 }
                 trimmed.startsWith("allow_packages:") -> {
                     allowPackages = splitList(trimmed.removePrefix("allow_packages:"))
@@ -219,7 +228,9 @@ class SkillParser @Inject constructor() {
             responseTemplate = responseTemplate,
             allowPackages = allowPackages,
             denyPackages = denyPackages,
-            deviceId = deviceId
+            deviceId = deviceId,
+            sourceHash = sourceHash,
+            source = source
         )
     }
 

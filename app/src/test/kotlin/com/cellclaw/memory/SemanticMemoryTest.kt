@@ -142,4 +142,31 @@ class SemanticMemoryTest {
         assertTrue(memory.buildContext().contains("喝茶"))
         assertTrue(memory.search("茶").any { it.value.contains("喝茶") })
     }
+
+    @Test
+    fun `legacy plaintext memory is reencrypted once on startup`() = runTest {
+        val dao = FakeFactDao()
+        dao.items.add(
+            MemoryFactEntity(
+                id = 1,
+                key = "称呼",
+                value = "张三",
+                provenance = MemoryProvenance.USER_STATED.name,
+                sensitive = false
+            )
+        )
+        val cipher = object : FieldCipher {
+            override fun encrypt(purpose: String, plaintext: String): String =
+                "enc:v1:" + Base64.getEncoder().encodeToString("$purpose|$plaintext".toByteArray())
+            override fun decrypt(purpose: String, stored: String): String {
+                if (!stored.startsWith("enc:v1:")) return stored
+                return String(Base64.getDecoder().decode(stored.removePrefix("enc:v1:"))).substringAfter("|")
+            }
+        }
+        val memory = SemanticMemory(dao, cipher)
+        assertEquals(1, memory.reencryptLegacyFacts())
+        assertTrue(dao.items.first().value.startsWith("enc:v1:"))
+        assertEquals("张三", memory.recallAll().first().value)
+        assertEquals(0, memory.reencryptLegacyFacts())
+    }
 }

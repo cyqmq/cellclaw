@@ -138,6 +138,25 @@ class SemanticMemory @Inject constructor(
         factDao.setPinned(id, pinned)
     }
 
+    /** 启动时一次性把旧版本明文记忆重加密；已是密文的记录保持不变。 */
+    suspend fun reencryptLegacyFacts(): Int {
+        var migrated = 0
+        for (entity in factDao.getAll()) {
+            if (fieldCipher.isEncrypted(entity.value)) continue
+            val plain = Redaction.redact(entity.value)
+            if (plain.isBlank()) continue
+            val sensitive = entity.sensitive || Redaction.containsSensitive(entity.value) || hasSensitivePlaceholder(plain)
+            factDao.upsert(
+                entity.copy(
+                    value = fieldCipher.encrypt(PURPOSE, plain),
+                    sensitive = sensitive
+                )
+            )
+            migrated++
+        }
+        return migrated
+    }
+
     /**
      * 注入提示词的长期记忆：只读取「钉住」或「USER_STATED」的事实，
      * 并按 DATA 处理；推断与每日摘要仅可 recall，不进入自动注入。

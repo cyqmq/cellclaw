@@ -7,6 +7,7 @@ import com.cellclaw.agent.ToolApprovalPolicy
 import com.cellclaw.config.AppConfig
 import com.cellclaw.provider.ProviderInfo
 import com.cellclaw.provider.ProviderManager
+import com.cellclaw.service.NotificationMcpServer
 import com.cellclaw.ui.theme.ThemeModeHolder
 import com.cellclaw.voice.VoiceManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -20,7 +21,8 @@ class SettingsViewModel @Inject constructor(
     private val appConfig: AppConfig,
     private val providerManager: ProviderManager,
     private val autonomyPolicy: AutonomyPolicy,
-    private val voiceManager: VoiceManager
+    private val voiceManager: VoiceManager,
+    private val notificationMcpServer: NotificationMcpServer
 ) : ViewModel() {
 
     private val _permissionProfile = MutableStateFlow(
@@ -102,6 +104,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _autoCheckUpdates = MutableStateFlow(appConfig.autoCheckUpdates)
     val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
+
+    private val _mcpServerEnabled = MutableStateFlow(appConfig.mcpServerEnabled)
+    val mcpServerEnabled: StateFlow<Boolean> = _mcpServerEnabled.asStateFlow()
+
+    private val _mcpAccessToken = MutableStateFlow(appConfig.mcpAccessToken)
+    val mcpAccessToken: StateFlow<String> = _mcpAccessToken.asStateFlow()
 
     private val _availableModels = MutableStateFlow(modelsForProvider(_activeProvider.value))
     val availableModels: StateFlow<List<String>> = _availableModels.asStateFlow()
@@ -251,6 +259,28 @@ class SettingsViewModel @Inject constructor(
         appConfig.autoCheckUpdates = enabled
         _autoCheckUpdates.value = enabled
     }
+
+    fun setMcpServerEnabled(enabled: Boolean) {
+        appConfig.mcpServerEnabled = enabled
+        _mcpServerEnabled.value = enabled
+        if (enabled) {
+            val token = appConfig.ensureMcpAccessToken()
+            _mcpAccessToken.value = token
+            notificationMcpServer.start()
+        } else {
+            notificationMcpServer.stop()
+        }
+    }
+
+    fun ensureMcpToken(): String {
+        val token = appConfig.ensureMcpAccessToken()
+        _mcpAccessToken.value = token
+        return token
+    }
+
+    fun mcpEndpoint(): String = notificationMcpServer.endpoint()
+
+    fun isMcpServerRunning(): Boolean = notificationMcpServer.isRunning()
 
     init {
         val profile = _permissionProfile.value

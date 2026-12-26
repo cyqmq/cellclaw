@@ -18,6 +18,7 @@
 - 🔐 **本地加密** —— API Key 用 Android Keystore 加密，无遥测、无追踪
 - 🛡️ **可靠执行** —— 供应商限速 AIMD 与响应头限速、重复调用守卫、崩溃后检查点续跑、工具结果 DATA 栅栏与 taint 审批
 - 🧩 **确定性技能重放** —— 技能可声明固定动作序列、参数与终态校验器，零 LLM 调用完成并验证成功；需要验证码/补充输入时暂停等待人工回复后继续
+- 🔌 **本地通知 MCP** —— 仅监听 `127.0.0.1:8765`，通过 MCP JSON-RPC 暴露 `getCurrentNotifications` / `waitForNotification` / `stopWaitingForNotification` 与 SSE `notifications/message` 推送；Bearer 令牌鉴权、限流与 DNS rebinding 防护
 - 🧠 **长期记忆** —— 自动记住你的称呼、偏好与明确要求记住的事，并在后续对话中作为背景资料带入；只保存在本机
 - 📚 **本地资料与证据问答** —— 导入 txt / md 文本资料，检索命中后按编号 `[n]` 引用；资料不足时客户端会强制返回固定拒答文案，敏感资料仅端侧模型可用
 

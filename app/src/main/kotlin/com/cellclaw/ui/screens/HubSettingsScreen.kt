@@ -83,6 +83,8 @@ fun HubSettingsScreen(
     val autoStartOnBoot by viewModel.autoStartOnBoot.collectAsState()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
     val maxIterations by viewModel.maxIterations.collectAsState()
+    val mcpServerEnabled by viewModel.mcpServerEnabled.collectAsState()
+    val mcpAccessToken by viewModel.mcpAccessToken.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -92,6 +94,7 @@ fun HubSettingsScreen(
     var hasNotificationPermission by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     var showIterationsDialog by rememberSaveable { mutableStateOf(false) }
+    var showMcpDialog by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -484,6 +487,36 @@ fun HubSettingsScreen(
                             }
                         } else null
                     )
+                    ClawToggleRow(
+                        icon = Icons.Rounded.Public,
+                        title = "本地通知 MCP",
+                        subtitle = if (mcpServerEnabled) {
+                            "已开启：仅监听 127.0.0.1:8765，使用令牌鉴权；仅本机可访问"
+                        } else {
+                            "关闭；开启后供本地桌面/IDE 通过 MCP 读取与等待通知"
+                        },
+                        checked = mcpServerEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setMcpServerEnabled(enabled)
+                            if (enabled) {
+                                viewModel.ensureMcpToken()
+                                showMcpDialog = true
+                            }
+                        },
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    if (mcpServerEnabled) {
+                        ClawSettingRow(
+                            icon = Icons.Rounded.Key,
+                            title = "MCP 访问令牌",
+                            subtitle = "点按查看端点与访问令牌（请勿分享给不可信应用）",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            onClick = {
+                                viewModel.ensureMcpToken()
+                                showMcpDialog = true
+                            }
+                        )
+                    }
                     ClawSettingRow(
                         icon = Icons.Rounded.AutoAwesome,
                         title = "技能",
@@ -556,6 +589,55 @@ fun HubSettingsScreen(
                 )
             }
         }
+    }
+
+    if (showMcpDialog) {
+        val token = mcpAccessToken.ifBlank { "生成中…" }
+        ClawDialog(
+            onDismissRequest = { showMcpDialog = false },
+            icon = Icons.Rounded.Public,
+            title = "本地通知 MCP",
+            confirmLabel = "复制令牌并关闭",
+            onConfirm = {
+                val generated = viewModel.ensureMcpToken()
+                runCatching {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("CellClaw MCP Token", generated))
+                }
+                showMcpDialog = false
+            },
+            dismissLabel = "关闭",
+            text = {
+                Text(
+                    "端点：${viewModel.mcpEndpoint()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "鉴权：Authorization: Bearer <令牌>（兼容 Basic 或 ?token=，仅 127.0.0.1）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ClawTonalBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = token,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    "工具：getCurrentNotifications / waitForNotification / stopWaitingForNotification；SSE 推送 notifications/message；限流 100 次/15 分钟。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        )
     }
 
     if (showIterationsDialog) {

@@ -54,8 +54,18 @@ class SkillRegistry @Inject constructor(
                 context.assets.open("skills/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
             }.getOrNull() ?: continue
             val id = file.removeSuffix(".md")
+            val actualHash = SkillHash.compute(content)
             parser.parse(content)?.let { parsed ->
-                merged.add(parsed.copy(id = id, builtin = true, overridden = false))
+                merged.add(
+                    parsed.copy(
+                        id = id,
+                        builtin = true,
+                        overridden = false,
+                        source = "builtin",
+                        sourceHash = actualHash,
+                        hashVerified = true
+                    )
+                )
             }
         }
 
@@ -71,13 +81,20 @@ class SkillRegistry @Inject constructor(
                 val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
                 val parsed = parser.parse(content) ?: continue
                 val id = file.nameWithoutExtension
+                val actualHash = SkillHash.compute(content)
+                val verified = SkillHash.matches(content, parsed.sourceHash)
+                val loaded = parsed.copy(
+                    id = id,
+                    sourceHash = parsed.sourceHash.ifBlank { actualHash },
+                    hashVerified = verified
+                )
                 if (id in bundledIds) {
                     val idx = merged.indexOfFirst { it.id == id }
                     if (idx >= 0) {
-                        merged[idx] = parsed.copy(id = id, builtin = true, overridden = true)
+                        merged[idx] = loaded.copy(builtin = true, overridden = true)
                     }
                 } else {
-                    merged.add(parsed.copy(id = id, builtin = false, overridden = false))
+                    merged.add(loaded.copy(builtin = false, overridden = false))
                 }
             }
         }
@@ -100,15 +117,18 @@ class SkillRegistry @Inject constructor(
         val saved = skill.copy(
             id = id,
             builtin = builtin,
-            overridden = builtin
+            overridden = builtin,
+            source = skill.source.ifBlank { "local" }
         )
-        persist(saved)
+        val unsigned = buildSkillMarkdown(saved.copy(sourceHash = ""))
+        val finalSaved = saved.copy(sourceHash = SkillHash.compute(unsigned), hashVerified = true)
+        persist(finalSaved)
         _skills.value = if (existing != null) {
-            current.map { if (it.id == id) saved else it }
+            current.map { if (it.id == id) finalSaved else it }
         } else {
-            current + saved
+            current + finalSaved
         }
-        return saved
+        return finalSaved
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
@@ -208,6 +228,8 @@ class SkillRegistry @Inject constructor(
         if (skill.mode == SkillMode.DETERMINISTIC) appendLine("mode: deterministic")
         if (skill.fallback == SkillFallback.HARD) appendLine("fallback: hard")
         skill.deviceId?.let { appendLine("device_id: $it") }
+        if (skill.source.isNotBlank()) appendLine("source: ${skill.source}")
+        if (skill.sourceHash.isNotBlank()) appendLine("source_hash: ${skill.sourceHash}")
         if (skill.allowPackages.isNotEmpty()) appendLine("allow_packages: ${skill.allowPackages.joinToString(",")}")
         if (skill.denyPackages.isNotEmpty()) appendLine("deny_packages: ${skill.denyPackages.joinToString(",")}")
         appendLine()

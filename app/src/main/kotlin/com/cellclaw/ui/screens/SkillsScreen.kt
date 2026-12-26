@@ -562,6 +562,13 @@ private fun SkillCard(
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
+                    if (!skill.hashVerified && !skill.builtin) {
+                        ClawTag(
+                            text = "未校验",
+                            containerColor = StatusPending.copy(alpha = 0.16f),
+                            contentColor = StatusPending
+                        )
+                    }
                     if (!skill.enabled) {
                         ClawTag(
                             text = "已停用",

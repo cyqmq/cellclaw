@@ -236,6 +236,27 @@ class AppConfig @Inject constructor(
         get() = prefs.getString("ignored_update_version", "") ?: ""
         set(value) = prefs.edit().putString("ignored_update_version", value).apply()
 
+    /** 本地通知 MCP 服务（仅绑定 127.0.0.1） */
+    var mcpServerEnabled: Boolean
+        get() = prefs.getBoolean("mcp_server_enabled", false)
+        set(value) = prefs.edit().putBoolean("mcp_server_enabled", value).apply()
+
+    var mcpAccessToken: String
+        get() = prefs.getString("mcp_access_token", "") ?: ""
+        set(value) = prefs.edit().putString("mcp_access_token", value).apply()
+
+    fun ensureMcpAccessToken(): String {
+        val existing = mcpAccessToken
+        if (existing.isNotBlank()) return existing
+        val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val token = android.util.Base64.encodeToString(
+            bytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+        )
+        mcpAccessToken = token
+        return token
+    }
+
     companion object {
         private const val KEY_MAX_ITERATIONS = "max_iterations"
         private const val MIN_MAX_ITERATIONS = 3

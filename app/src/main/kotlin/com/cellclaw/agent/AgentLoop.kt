@@ -501,8 +501,9 @@ class AgentLoop @Inject constructor(
             } else {
                 request
             }
-            // 证据模式下先缓冲文本，客户端校验引用后再展示
-            val suppressStreaming = heartbeatRun || evidenceSearchPerformed
+            // 证据模式或本地模型（需要解析围栏工具调用）先缓冲文本
+            val localTurn = !activeIsCloud || forceLocalTurn
+            val suppressStreaming = heartbeatRun || evidenceSearchPerformed || localTurn
             val streamed = streamCompletion(
                 sentRequest,
                 emitDeltas = !suppressStreaming,
@@ -532,22 +533,38 @@ class AgentLoop @Inject constructor(
                 }
             }
 
-            val isFinalAnswer = response.stopReason != StopReason.TOOL_USE || toolCalls.isEmpty()
             val rawVisibleText = textParts.joinToString("")
-            val visibleText = if (!heartbeatRun && isFinalAnswer && evidenceSearchPerformed) {
-                SelfEvaluator.evaluate(rawVisibleText, evidenceDocs, searchPerformed = true).answer
-            } else {
-                rawVisibleText
+            var finalContent = response.content
+            var parsedFencedCall = false
+            if (localTurn && toolCalls.isEmpty() && rawVisibleText.isNotBlank()) {
+                FencedToolCallParser.parse(rawVisibleText, toolRegistry.names())?.let { parsed ->
+                    val call = ContentBlock.ToolUse(
+                        id = "fenced_${java.util.UUID.randomUUID().toString().take(8)}",
+                        name = parsed.name,
+                        input = parsed.input
+                    )
+                    toolCalls.add(call)
+                    textParts.clear()
+                    finalContent = listOf(call)
+                    parsedFencedCall = true
+                }
+            }
+            val isFinalAnswer = toolCalls.isEmpty()
+            val visibleText = when {
+                parsedFencedCall -> ""
+                !heartbeatRun && isFinalAnswer && evidenceSearchPerformed ->
+                    SelfEvaluator.evaluate(rawVisibleText, evidenceDocs, searchPerformed = true).answer
+                else -> rawVisibleText
             }
             val verifiedChanged = visibleText != rawVisibleText
-            val finalContent = if (verifiedChanged) listOf(ContentBlock.Text(visibleText)) else response.content
+            finalContent = if (verifiedChanged) listOf(ContentBlock.Text(visibleText)) else finalContent
 
             // Add assistant message to history（证据校验失败时替换为固定拒答文案）
             conversationHistory.add(Message(Role.ASSISTANT, finalContent))
 
             if (!heartbeatRun) {
-                // 证据模式下流式文本被抑制，这里在展示前补发（已校验或非最终回答）
-                if ((evidenceSearchPerformed || verifiedChanged) && visibleText.isNotEmpty()) {
+                // 流式文本被抑制（证据/本地模型）时，校验后在这里补发
+                if (suppressStreaming && visibleText.isNotEmpty()) {
                     _events.emit(AgentEvent.AssistantText(visibleText))
                 }
                 if (visibleText.isNotEmpty() || toolCalls.isNotEmpty()) {
@@ -564,7 +581,7 @@ class AgentLoop @Inject constructor(
             Log.d(TAG, "Response: stopReason=${response.stopReason}, " +
                 "toolCalls=${toolCalls.size}, blocks=${response.content.size}, " +
                 "types=${response.content.map { it::class.simpleName }}")
-            if (response.stopReason != StopReason.TOOL_USE || toolCalls.isEmpty()) {
+            if (toolCalls.isEmpty()) {
                 if (!heartbeatRun) checkpointStore.clear(conversationId)
                 if (heartbeatRun) {
                     val detection = HeartbeatDetector.analyze(textParts, hadToolCallsThisRun)
