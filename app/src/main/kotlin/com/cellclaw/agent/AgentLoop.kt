@@ -45,7 +45,10 @@ class AgentLoop @Inject constructor(
     private val autonomyPolicy: AutonomyPolicy,
     private val appConfig: AppConfig,
     private val skillRegistry: SkillRegistry,
-    private val heartbeatManagerProvider: Provider<HeartbeatManager>
+    private val heartbeatManagerProvider: Provider<HeartbeatManager>,
+    private val rateController: AdaptiveRateController,
+    private val checkpointStore: CheckpointStore,
+    private val openRouterQuotaClient: OpenRouterQuotaClient
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
@@ -148,6 +151,7 @@ class AgentLoop @Inject constructor(
             conversationStore.switchTo(id)
             loadStoredHistory()
             _events.emit(AgentEvent.ConversationChanged(id))
+            resumeCheckpointIfAny()
         }
     }
 
@@ -159,6 +163,7 @@ class AgentLoop @Inject constructor(
         heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
+        checkpointStore.clear(conversationStore.currentId())
         scope.launch {
             conversationStore.clearCurrentConversation()
             loadStoredHistory()
@@ -210,6 +215,7 @@ class AgentLoop @Inject constructor(
         chatJob = null
         heartbeatJob = null
         currentSkill = null
+        runCatching { checkpointStore.clear(conversationStore.currentId()) }
         _state.value = AgentState.IDLE
     }
 
@@ -250,11 +256,18 @@ class AgentLoop @Inject constructor(
         forceLocal: Boolean = false
     ): StreamedCompletion {
         var attempt = 0
+        val providerModel = if (forceLocal) providerManager.findLocalModel() else providerManager.activeModelConfig()
+        val bucket = "${providerModel?.providerType ?: appConfig.providerType}:${providerModel?.modelId ?: appConfig.model}"
+        var hitRateLimit = false
         while (true) {
             var completed: CompletionResponse? = null
             var streamError: String? = null
             var emitted = false
+            var rateInfo: RateLimitInfo? = null
+            hitRateLimit = false
             try {
+                val waitMs = rateController.acquire(bucket)
+                if (waitMs > 0) delay(waitMs)
                 val provider = if (forceLocal) {
                     providerManager.providerForLocal() ?: providerManager.activeProvider()
                 } else {
@@ -268,13 +281,31 @@ class AgentLoop @Inject constructor(
                                 _events.emit(AgentEvent.AssistantText(event.text))
                             }
                         }
+                        is StreamEvent.RateLimitHeaders -> {
+                            rateInfo = event.info
+                            rateController.onHeaders(bucket, event.info)
+                        }
                         is StreamEvent.Complete -> completed = event.response
                         is StreamEvent.Error -> streamError = event.message
                         else -> {}
                     }
                 }
-                streamError?.let { throw ProviderException(it) }
+                streamError?.let { error ->
+                    val isRateLimit = error.contains("429") ||
+                        error.contains("rate limit", ignoreCase = true) ||
+                        error.contains("rate_limit", ignoreCase = true)
+                    if (isRateLimit) {
+                        hitRateLimit = true
+                        rateController.onRateLimited(
+                            bucket = bucket,
+                            retryAfterSeconds = rateInfo?.retryAfterSeconds,
+                            resetAtMs = rateInfo?.resetAtMs
+                        )
+                    }
+                    throw ProviderException(error)
+                }
                 val response = completed ?: throw ProviderException("模型没有返回完整响应")
+                rateController.onSuccess(bucket)
                 // 兼容只发 Complete、不发 TextDelta 的 Provider：避免界面丢字
                 if (emitDeltas && !emitted) {
                     val fullText = response.content.filterIsInstance<ContentBlock.Text>()
@@ -289,8 +320,14 @@ class AgentLoop @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 已经在界面上输出过文本就不能重试，避免重复内容；尚未输出时可对 429/5xx/网络错误退避重试
-                if (emitted || attempt >= MAX_STREAM_RETRIES || !isTransientError(e)) throw e
+                // 已在界面上输出过文本就不能重试；429 由限速器决定等待/失败；其余 transient 指数退避
+                if (emitted) throw e
+                if (hitRateLimit) {
+                    if (attempt >= MAX_STREAM_RETRIES) throw e
+                    attempt++
+                    continue
+                }
+                if (attempt >= MAX_STREAM_RETRIES || !isTransientError(e)) throw e
                 attempt++
                 Log.w(TAG, "Transient provider error, retry $attempt/$MAX_STREAM_RETRIES: ${e.message}")
                 val jitter = kotlin.random.Random.nextLong(0L, 400L)
@@ -314,12 +351,24 @@ class AgentLoop @Inject constructor(
         var evidenceSearchPerformed = false
         var evidenceIds: Set<Int> = emptySet()
         var autoEvidenceText = ""
+        var taintedByExternalData = false
+        var repeatBlocked = false
+        val repeatGuard = RepeatCallGuard()
+        val fenceNonce = java.util.UUID.randomUUID().toString().take(12)
 
         val activeModel = providerManager.activeModelConfig()
         val activeIsCloud = activeModel == null || !LocalEndpoint.isLocal(activeModel.baseUrl)
         val localModelAvailable = providerManager.findLocalModel() != null
         var forceLocalTurn = activeIsCloud && localModelAvailable &&
             CloudRequestSanitizer.latestTurnContainsSensitive(conversationHistory)
+        val conversationId = conversationStore.currentId()
+        val modelLabel = "${activeModel?.providerType ?: appConfig.providerType}:${activeModel?.modelId ?: appConfig.model}"
+        if (!heartbeatRun) {
+            checkpointStore.save(
+                conversationId,
+                AgentCheckpoint(phase = AgentCheckpoint.PHASE_THINKING, step = 0, model = modelLabel)
+            )
+        }
 
         // 自动检索本地资料：命中带编号证据交给模型；若命中敏感资料且配置了本地模型，则强制走端侧
         if (!heartbeatRun) {
@@ -348,12 +397,47 @@ class AgentLoop @Inject constructor(
                     evidenceSearchPerformed = true
                     evidenceIds = hits.indices.map { it + 1 }.toSet()
                     autoEvidenceText = EvidencePolicy.formatDocuments(hits)
+                    taintedByExternalData = true
                 }
+            }
+        }
+
+        // OpenRouter 免费模型：读取 /api/v1/key 的额度与速率限制，恢复点固定为 UTC 00:00
+        if (!heartbeatRun && !forceLocalTurn && activeModel?.providerType == "openrouter" &&
+            activeModel.modelId.contains(":free", ignoreCase = true)
+        ) {
+            val apiKey = providerManager.apiKeyForActive()
+            if (!apiKey.isNullOrBlank()) {
+                runCatching {
+                    val quota = openRouterQuotaClient.fetchCached(apiKey)
+                    if (quota != null) {
+                        val bucket = "openrouter:${activeModel.modelId}"
+                        rateController.applyDailyQuota(bucket, quota.remaining, quota.limit, quota.resetAtMs)
+                        val req = quota.requestsPerInterval
+                        val intervalSec = quota.intervalSeconds
+                        if (req != null && intervalSec != null && intervalSec > 0) {
+                            val perMinute = (req * 60.0 / intervalSec).toInt().coerceAtLeast(1)
+                            rateController.onHeaders(bucket, RateLimitInfo(limit = perMinute))
+                        }
+                    }
+                }.onFailure { Log.d(TAG, "OpenRouter quota check skipped: ${it.message}") }
             }
         }
 
         while (iterations < maxIterations && _state.value == AgentState.THINKING) {
             iterations++
+            if (!heartbeatRun) {
+                runCatching {
+                    checkpointStore.save(
+                        conversationId,
+                        AgentCheckpoint(
+                            phase = AgentCheckpoint.PHASE_THINKING,
+                            step = iterations,
+                            model = modelLabel
+                        )
+                    )
+                }
+            }
 
             val includeSensitiveMemory = !activeIsCloud || forceLocalTurn
             val systemPrompt = buildString {
@@ -449,6 +533,7 @@ class AgentLoop @Inject constructor(
                 "toolCalls=${toolCalls.size}, blocks=${response.content.size}, " +
                 "types=${response.content.map { it::class.simpleName }}")
             if (response.stopReason != StopReason.TOOL_USE || toolCalls.isEmpty()) {
+                if (!heartbeatRun) checkpointStore.clear(conversationId)
                 if (heartbeatRun) {
                     val detection = HeartbeatDetector.analyze(textParts, hadToolCallsThisRun)
                     _events.emit(AgentEvent.HeartbeatComplete(detection))
@@ -473,38 +558,137 @@ class AgentLoop @Inject constructor(
             _state.value = AgentState.EXECUTING_TOOLS
             val toolResults = mutableListOf<ContentBlock>()
             val toolSummaries = mutableListOf<String>()
+            val checkpointResults = mutableListOf<CheckpointToolResult>()
+            if (!heartbeatRun) {
+                checkpointStore.save(
+                    conversationId,
+                    AgentCheckpoint(
+                        phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                        step = iterations,
+                        model = modelLabel,
+                        pending = toolCalls.map {
+                            CheckpointToolCall(it.id, it.name, it.input.toString())
+                        }
+                    )
+                )
+            }
 
             try {
-                for (call in toolCalls) {
+                for ((callIndex, call) in toolCalls.withIndex()) {
                     if (!heartbeatRun) _events.emit(AgentEvent.ToolCallStart(call.name, call.input))
+
+                    if (repeatBlocked) {
+                        val skipped = TaintPolicy.fence(
+                            fenceNonce, call.name,
+                            TaintPolicy.deniedJson(call.name, "turn_paused_after_repeat", deniedByUser = false)
+                        )
+                        toolResults.add(ContentBlock.ToolResult(call.id, skipped, isError = true))
+                        toolSummaries.add("重复调用已暂停本轮")
+                        checkpointResults.add(CheckpointToolResult(call.id, skipped, true))
+                        continue
+                    }
 
                     val tool = toolRegistry.get(call.name)
                     if (tool == null) {
-                        toolResults.add(ContentBlock.ToolResult(
-                            call.id, "Error: Unknown tool '${call.name}'", isError = true
-                        ))
+                        val errorText = TaintPolicy.fence(fenceNonce, call.name, "Error: Unknown tool '${call.name}'")
+                        toolResults.add(ContentBlock.ToolResult(call.id, errorText, isError = true))
                         toolSummaries.add("未知工具「${call.name}」")
+                        checkpointResults.add(CheckpointToolResult(call.id, errorText, true))
+                        if (!heartbeatRun) {
+                            checkpointStore.save(
+                                conversationId,
+                                AgentCheckpoint(
+                                    phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                                    step = iterations,
+                                    model = modelLabel,
+                                    pending = toolCalls.drop(callIndex + 1).map {
+                                        CheckpointToolCall(it.id, it.name, it.input.toString())
+                                    },
+                                    completedResults = checkpointResults
+                                )
+                            )
+                        }
                         continue
                     }
+
+                    // 重复调用守卫：签名 = 工具名 + 规范化参数
+                    val repeatDecision = repeatGuard.check(call.name, call.input)
+                    if (repeatDecision == RepeatCallGuard.Decision.BLOCK) {
+                        val blockedText = TaintPolicy.fence(
+                            fenceNonce, call.name,
+                            TaintPolicy.deniedJson(call.name, "identical_call_repeated_5_times", deniedByUser = false)
+                        )
+                        toolResults.add(ContentBlock.ToolResult(call.id, blockedText, isError = true))
+                        toolSummaries.add("同一调用连续重复 5 次，已暂停本轮")
+                        checkpointResults.add(CheckpointToolResult(call.id, blockedText, true))
+                        repeatBlocked = true
+                        if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
+                        continue
+                    }
+                    val repeatHint = repeatDecision == RepeatCallGuard.Decision.WARN
 
                     // 参数层硬校验：不依赖 System Prompt 的软防护
                     val validationError = ToolInputValidator.validate(call.name, call.input)
                     if (validationError != null) {
-                        toolResults.add(ContentBlock.ToolResult(
-                            call.id, "Error: $validationError", isError = true
-                        ))
+                        val errorText = TaintPolicy.fence(fenceNonce, call.name, "Error: $validationError")
+                        toolResults.add(ContentBlock.ToolResult(call.id, errorText, isError = true))
                         toolSummaries.add("参数校验未通过「${ToolCatalog.meta(call.name).title}」：${validationError.take(120)}")
+                        checkpointResults.add(CheckpointToolResult(call.id, errorText, true))
+                        if (!heartbeatRun) {
+                            checkpointStore.save(
+                                conversationId,
+                                AgentCheckpoint(
+                                    phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                                    step = iterations,
+                                    model = modelLabel,
+                                    pending = toolCalls.drop(callIndex + 1).map {
+                                        CheckpointToolCall(it.id, it.name, it.input.toString())
+                                    },
+                                    completedResults = checkpointResults
+                                )
+                            )
+                        }
                         if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
                         continue
                     }
 
+                    // Taint：本轮读过外部内容后，危险/外向工具需强制确认；无人值守直接拒绝
+                    val taintedDanger = taintedByExternalData && TaintPolicy.isDangerous(call.name)
+                    if (taintedDanger && heartbeatRun) {
+                        val deniedText = TaintPolicy.fence(
+                            fenceNonce, call.name,
+                            TaintPolicy.deniedUnattendedTainted(call.name)
+                        )
+                        toolResults.add(ContentBlock.ToolResult(call.id, deniedText, isError = true))
+                        toolSummaries.add("无人值守已拒绝「${ToolCatalog.meta(call.name).title}」")
+                        checkpointResults.add(CheckpointToolResult(call.id, deniedText, true))
+                        continue
+                    }
+
                     // Check approval
-                    val approved = checkApproval(call.name, call.input, activeSkill)
+                    val approved = checkApproval(call.name, call.input, activeSkill, forceAsk = taintedDanger)
                     if (!approved) {
-                        toolResults.add(ContentBlock.ToolResult(
-                            call.id, "Tool execution denied by user", isError = true
-                        ))
+                        val deniedText = TaintPolicy.fence(
+                            fenceNonce, call.name,
+                            TaintPolicy.deniedByUser(call.name)
+                        )
+                        toolResults.add(ContentBlock.ToolResult(call.id, deniedText, isError = true))
                         toolSummaries.add("已拒绝执行「${ToolCatalog.meta(call.name).title}」")
+                        checkpointResults.add(CheckpointToolResult(call.id, deniedText, true))
+                        if (!heartbeatRun) {
+                            checkpointStore.save(
+                                conversationId,
+                                AgentCheckpoint(
+                                    phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                                    step = iterations,
+                                    model = modelLabel,
+                                    pending = toolCalls.drop(callIndex + 1).map {
+                                        CheckpointToolCall(it.id, it.name, it.input.toString())
+                                    },
+                                    completedResults = checkpointResults
+                                )
+                            )
+                        }
                         if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
                         continue
                     }
@@ -521,12 +705,17 @@ class AgentLoop @Inject constructor(
                     } else {
                         result.error ?: "Unknown error"
                     }
-                    // 工具返回内容统一脱敏后再交给模型与持久化
-                    val resultStr = ContextBudget.truncateToolResult(Redaction.redact(rawResult))
+                    // 工具返回内容统一脱敏后再交给模型与持久化；用稳定 nonce 栅栏包裹为 DATA
+                    var resultStr = ContextBudget.truncateToolResult(Redaction.redact(rawResult))
+                    if (repeatHint) {
+                        resultStr += "\n\n[RepeatCallGuard] 相同工具与参数已连续执行 ${repeatGuard.currentCount()} 次，结果不会改变；请换方法或直接回答用户。"
+                    }
+                    val fencedResult = TaintPolicy.fence(fenceNonce, call.name, resultStr)
 
                     toolResults.add(ContentBlock.ToolResult(
-                        call.id, resultStr, isError = !result.success
+                        call.id, fencedResult, isError = !result.success
                     ))
+                    checkpointResults.add(CheckpointToolResult(call.id, fencedResult, !result.success))
                     val title = ToolCatalog.meta(call.name).title
                     toolSummaries.add(
                         if (result.success) "已完成「$title」"
@@ -540,6 +729,23 @@ class AgentLoop @Inject constructor(
                         evidenceIds = data?.get("documents")?.jsonArray?.mapNotNull { element ->
                             element.jsonObject["id"]?.jsonPrimitive?.intOrNull
                         }?.toSet().orEmpty()
+                    }
+                    if (result.success && TaintPolicy.isExternalContent(call.name)) {
+                        taintedByExternalData = true
+                    }
+                    if (!heartbeatRun) {
+                        checkpointStore.save(
+                            conversationId,
+                            AgentCheckpoint(
+                                phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                                step = iterations,
+                                model = modelLabel,
+                                pending = toolCalls.drop(callIndex + 1).map {
+                                    CheckpointToolCall(it.id, it.name, it.input.toString())
+                                },
+                                completedResults = checkpointResults
+                            )
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -567,10 +773,29 @@ class AgentLoop @Inject constructor(
             if (!heartbeatRun && toolResults.isNotEmpty()) {
                 conversationStore.addMessage("tool", toolSummaries.joinToString("\n"), blocks = toolResults)
             }
+            if (!heartbeatRun) {
+                checkpointStore.save(
+                    conversationId,
+                    AgentCheckpoint(
+                        phase = AgentCheckpoint.PHASE_THINKING,
+                        step = iterations,
+                        model = modelLabel
+                    )
+                )
+            }
+            if (repeatBlocked) {
+                if (!heartbeatRun) {
+                    _events.emit(AgentEvent.Error("检测到同一工具调用连续重复 5 次，已暂停本轮"))
+                    checkpointStore.clear(conversationId)
+                }
+                _state.value = AgentState.IDLE
+                return
+            }
             _state.value = AgentState.THINKING
         }
 
         if (iterations >= maxIterations) {
+            if (!heartbeatRun) checkpointStore.clear(conversationId)
             _events.emit(AgentEvent.Error("已达到最大迭代次数（$maxIterations），已停止本次任务"))
             if (heartbeatRun) {
                 heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.ERROR)
@@ -594,22 +819,38 @@ class AgentLoop @Inject constructor(
         }
     }
 
-    private suspend fun checkApproval(toolName: String, params: JsonObject, activeSkill: Skill?): Boolean {
+    private suspend fun checkApproval(
+        toolName: String,
+        params: JsonObject,
+        activeSkill: Skill?,
+        forceAsk: Boolean = false
+    ): Boolean {
         val configured = autonomyPolicy.getPolicy(toolName)
+        val effective = if (forceAsk && configured == ToolApprovalPolicy.AUTO) {
+            ToolApprovalPolicy.ASK
+        } else {
+            configured
+        }
         val meta = ToolCatalog.meta(toolName)
-        val decision = SkillToolGuard.decide(configured, toolName, activeSkill)
+        val decision = SkillToolGuard.decide(effective, toolName, activeSkill)
 
         return when (decision) {
             SkillToolGuard.Decision.ALLOW -> true
             SkillToolGuard.Decision.DENY -> false
             SkillToolGuard.Decision.ASK -> {
-                val forcedBySkill = SkillToolGuard.forcedAskBySkill(configured, toolName, activeSkill)
+                val forcedBySkill = SkillToolGuard.forcedAskBySkill(effective, toolName, activeSkill)
                 _state.value = AgentState.WAITING_APPROVAL
                 val paramSummary = summarizeParams(params)
-                val baseDescription = if (forcedBySkill) {
-                    "技能「${activeSkill!!.name}」需要执行高危操作「${meta.title}」。即使全局为「全自动」，也会先征求你的同意。"
-                } else {
-                    "允许执行「${meta.title}」？${meta.description}"
+                val baseDescription = when {
+                    forcedBySkill -> {
+                        "技能「${activeSkill!!.name}」需要执行高危操作「${meta.title}」。即使全局为「全自动」，也会先征求你的同意。"
+                    }
+                    forceAsk -> {
+                        "本轮读取过外部内容（网页/通知/屏幕/文件等），为防注入需要你确认「${meta.title}」。${meta.description}"
+                    }
+                    else -> {
+                        "允许执行「${meta.title}」？${meta.description}"
+                    }
                 }
                 val description = if (paramSummary.isBlank()) baseDescription
                 else "$baseDescription\n参数：$paramSummary"
@@ -639,7 +880,85 @@ class AgentLoop @Inject constructor(
     }
 
     fun loadHistory() {
-        scope.launch { loadStoredHistory() }
+        scope.launch {
+            loadStoredHistory()
+            resumeCheckpointIfAny()
+        }
+    }
+
+    /** 从持久化检查点续跑：恢复未完成的工具结果并继续模型循环，避免重复执行可能已产生副作用的操作。 */
+    private suspend fun resumeCheckpointIfAny() {
+        val conversationId = conversationStore.currentId()
+        val checkpoint = checkpointStore.load(conversationId) ?: return
+        if (checkpoint.completed || checkpoint.phase == AgentCheckpoint.PHASE_COMPLETED) {
+            checkpointStore.clear(conversationId)
+            return
+        }
+        if (_state.value != AgentState.IDLE || chatJob?.isActive == true || heartbeatJob?.isActive == true) return
+
+        if (checkpoint.phase == AgentCheckpoint.PHASE_AWAITING_TOOLS) {
+            val lastRow = runCatching { conversationStore.getRecentMessages(1).firstOrNull() }.getOrNull()
+            if (lastRow?.role != "tool") {
+                val recovered = mutableListOf<ContentBlock.ToolResult>()
+                val summaries = mutableListOf<String>()
+                for (saved in checkpoint.completedResults) {
+                    recovered.add(ContentBlock.ToolResult(saved.toolUseId, saved.content, saved.isError))
+                    summaries.add("重启恢复：已完成一项操作")
+                }
+                for (pending in checkpoint.pending) {
+                    val unknown = TaintPolicy.fence(
+                        "resume-${pending.id.take(8)}",
+                        pending.name,
+                        TaintPolicy.deniedJson(
+                            pending.name,
+                            "interrupted_by_restart_result_unknown",
+                            deniedByUser = false
+                        )
+                    )
+                    recovered.add(ContentBlock.ToolResult(pending.id, unknown, isError = true))
+                    summaries.add("重启恢复：${pending.name} 结果未知，请先核对再决定是否重试")
+                }
+                if (recovered.isNotEmpty()) {
+                    conversationHistory.add(Message(Role.USER, recovered))
+                    if (lastRow != null) {
+                        runCatching {
+                            conversationStore.addMessage("tool", summaries.joinToString("\n"), blocks = recovered)
+                        }
+                        _events.emit(AgentEvent.ConversationChanged(conversationId))
+                    }
+                }
+            }
+            checkpointStore.save(
+                conversationId,
+                AgentCheckpoint(
+                    phase = AgentCheckpoint.PHASE_THINKING,
+                    step = checkpoint.step,
+                    model = checkpoint.model
+                )
+            )
+        }
+
+        if (checkpoint.phase == AgentCheckpoint.PHASE_AWAITING_TOOLS ||
+            checkpoint.phase == AgentCheckpoint.PHASE_THINKING
+        ) {
+            _state.value = AgentState.THINKING
+            chatJob = scope.launch {
+                val myJob = coroutineContext[Job]
+                try {
+                    runAgentLoop(null, heartbeatRun = false)
+                } catch (e: CancellationException) {
+                    if (chatJob === myJob) _state.value = AgentState.IDLE
+                } catch (e: Exception) {
+                    if (chatJob === myJob) {
+                        Log.e(TAG, "Resume failed: ${e.message}")
+                        _state.value = AgentState.ERROR
+                        _events.emit(AgentEvent.Error(e.message ?: "恢复任务失败"))
+                    }
+                } finally {
+                    if (chatJob === myJob) chatJob = null
+                }
+            }
+        }
     }
 
     companion object {

@@ -75,6 +75,13 @@ class ProviderManager @Inject constructor(
     fun findLocalModel(): com.cellclaw.model.ModelConfig? =
         modelRepository.models().firstOrNull { com.cellclaw.security.LocalEndpoint.isLocal(it.baseUrl) }
 
+    /** 当前默认模型对应用途的 API Key（用于额度查询等只读诊断） */
+    fun apiKeyForActive(): String? {
+        val active = modelRepository.activeModel()
+        if (active != null) return modelRepository.apiKeyFor(active)
+        return secureKeyStore.getApiKey(appConfig.providerType)
+    }
+
     /** 强制端侧：返回已配置的本地模型 Provider；未配置时返回 null */
     fun providerForLocal(): Provider? {
         val local = findLocalModel() ?: return null

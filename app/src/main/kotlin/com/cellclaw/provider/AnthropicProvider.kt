@@ -70,6 +70,9 @@ class AnthropicProvider @Inject constructor() : Provider {
         var response: okhttp3.Response? = null
         try {
             response = call.execute()
+            parseRateLimitInfo(response.headers)?.let { info ->
+                emit(StreamEvent.RateLimitHeaders(info))
+            }
             if (!response.isSuccessful) {
                 val errorBody = response.body?.string() ?: "Unknown error"
                 emit(StreamEvent.Error("API error ${response.code}: $errorBody"))

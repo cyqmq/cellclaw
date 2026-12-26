@@ -294,6 +294,9 @@ internal fun sseFlow(
         override fun onResponse(call: Call, response: Response) {
             response.use { resp ->
                 try {
+                    parseRateLimitInfo(resp.headers)?.let { info ->
+                        trySend(StreamEvent.RateLimitHeaders(info))
+                    }
                     if (!resp.isSuccessful) {
                         val errorBody = resp.body?.string().orEmpty()
                         trySend(StreamEvent.Error("API error ${resp.code}: ${errorBody.take(2000)}"))

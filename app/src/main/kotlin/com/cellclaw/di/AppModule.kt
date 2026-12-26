@@ -7,6 +7,8 @@ import com.cellclaw.memory.MEMORY_MIGRATIONS
 import com.cellclaw.memory.MemoryDb
 import com.cellclaw.memory.MemoryFactDao
 import com.cellclaw.memory.MessageDao
+import com.cellclaw.agent.RateLimitStore
+import com.cellclaw.agent.SharedPrefsRateLimitStore
 import com.cellclaw.security.FieldCipher
 import com.cellclaw.security.KeystoreFieldCipher
 import com.cellclaw.provider.AnthropicProvider
@@ -53,6 +55,10 @@ object AppModule {
     @Provides
     @Singleton
     fun provideFieldCipher(impl: KeystoreFieldCipher): FieldCipher = impl
+
+    @Provides
+    @Singleton
+    fun provideRateLimitStore(impl: SharedPrefsRateLimitStore): RateLimitStore = impl
 
     @Provides
     @Singleton

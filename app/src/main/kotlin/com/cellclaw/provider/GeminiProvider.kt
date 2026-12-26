@@ -159,6 +159,9 @@ class GeminiProvider @Inject constructor() : Provider {
 
                     override fun onResponse(call: Call, response: Response) {
                         response.use { resp ->
+                            parseRateLimitInfo(resp.headers)?.let { info ->
+                                trySend(StreamEvent.RateLimitHeaders(info))
+                            }
                             if (!resp.isSuccessful) {
                                 val errorBody = resp.body?.string().orEmpty()
                                 if ((resp.code == 404 || resp.code == 429) && index + 1 < modelsToTry.size) {
