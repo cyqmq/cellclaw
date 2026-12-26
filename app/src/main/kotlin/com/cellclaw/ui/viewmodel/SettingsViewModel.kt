@@ -5,6 +5,8 @@ import com.cellclaw.agent.AutonomyPolicy
 import com.cellclaw.agent.PermissionProfile
 import com.cellclaw.agent.ToolApprovalPolicy
 import com.cellclaw.config.AppConfig
+import com.cellclaw.config.SecureKeyStore
+import com.cellclaw.notifications.SerpApiSearcher
 import com.cellclaw.provider.ProviderInfo
 import com.cellclaw.provider.ProviderManager
 import com.cellclaw.service.NotificationMcpServer
@@ -22,7 +24,8 @@ class SettingsViewModel @Inject constructor(
     private val providerManager: ProviderManager,
     private val autonomyPolicy: AutonomyPolicy,
     private val voiceManager: VoiceManager,
-    private val notificationMcpServer: NotificationMcpServer
+    private val notificationMcpServer: NotificationMcpServer,
+    private val secureKeyStore: SecureKeyStore
 ) : ViewModel() {
 
     private val _permissionProfile = MutableStateFlow(
@@ -110,6 +113,18 @@ class SettingsViewModel @Inject constructor(
 
     private val _mcpAccessToken = MutableStateFlow(appConfig.mcpAccessToken)
     val mcpAccessToken: StateFlow<String> = _mcpAccessToken.asStateFlow()
+
+    private val _notificationEvidenceEnabled = MutableStateFlow(appConfig.notificationEvidenceEnabled)
+    val notificationEvidenceEnabled: StateFlow<Boolean> = _notificationEvidenceEnabled.asStateFlow()
+
+    private val _serpApiConfigured = MutableStateFlow(false)
+    val serpApiConfigured: StateFlow<Boolean> = _serpApiConfigured.asStateFlow()
+
+    private val _notificationBlocklist = MutableStateFlow(appConfig.notificationBlocklist)
+    val notificationBlocklist: StateFlow<String> = _notificationBlocklist.asStateFlow()
+
+    private val _notificationAllowlist = MutableStateFlow(appConfig.notificationAllowlist)
+    val notificationAllowlist: StateFlow<String> = _notificationAllowlist.asStateFlow()
 
     private val _availableModels = MutableStateFlow(modelsForProvider(_activeProvider.value))
     val availableModels: StateFlow<List<String>> = _availableModels.asStateFlow()
@@ -282,7 +297,39 @@ class SettingsViewModel @Inject constructor(
 
     fun isMcpServerRunning(): Boolean = notificationMcpServer.isRunning()
 
+    fun setNotificationEvidenceEnabled(enabled: Boolean) {
+        appConfig.notificationEvidenceEnabled = enabled
+        _notificationEvidenceEnabled.value = enabled
+    }
+
+    fun refreshSerpApiStatus() {
+        _serpApiConfigured.value = secureKeyStore.hasApiKey(SerpApiSearcher.KEY_NAME)
+    }
+
+    fun saveSerpApiKey(key: String) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) {
+            secureKeyStore.deleteApiKey(SerpApiSearcher.KEY_NAME)
+        } else {
+            secureKeyStore.storeApiKey(SerpApiSearcher.KEY_NAME, trimmed)
+        }
+        refreshSerpApiStatus()
+    }
+
+    fun clearSerpApiKey() {
+        secureKeyStore.deleteApiKey(SerpApiSearcher.KEY_NAME)
+        refreshSerpApiStatus()
+    }
+
+    fun setNotificationLists(blocklist: String, allowlist: String) {
+        appConfig.notificationBlocklist = blocklist
+        appConfig.notificationAllowlist = allowlist
+        _notificationBlocklist.value = blocklist
+        _notificationAllowlist.value = allowlist
+    }
+
     init {
+        refreshSerpApiStatus()
         val profile = _permissionProfile.value
         autonomyPolicy.applyProfile(profile)
         val saved = autonomyPolicy.decode(appConfig.savedPolicies)

@@ -7,6 +7,11 @@ import com.cellclaw.memory.MEMORY_MIGRATIONS
 import com.cellclaw.memory.MemoryDb
 import com.cellclaw.memory.MemoryFactDao
 import com.cellclaw.memory.MessageDao
+import com.cellclaw.notifications.FeedbackLearning
+import com.cellclaw.notifications.FeedbackPersistence
+import com.cellclaw.notifications.InterruptDecisionLog
+import com.cellclaw.notifications.NotificationStore
+import com.cellclaw.notifications.SharedPrefsFeedbackPersistence
 import com.cellclaw.agent.RateLimitStore
 import com.cellclaw.agent.SharedPrefsRateLimitStore
 import com.cellclaw.security.FieldCipher
@@ -62,6 +67,24 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideNotificationStore(): NotificationStore = NotificationStore()
+
+    @Provides
+    @Singleton
+    fun provideInterruptDecisionLog(): InterruptDecisionLog = InterruptDecisionLog()
+
+    @Provides
+    @Singleton
+    fun provideFeedbackPersistence(@ApplicationContext context: Context): FeedbackPersistence =
+        SharedPrefsFeedbackPersistence(context)
+
+    @Provides
+    @Singleton
+    fun provideFeedbackLearning(persistence: FeedbackPersistence): FeedbackLearning =
+        FeedbackLearning(persistence)
+
+    @Provides
+    @Singleton
     fun provideAnthropicProvider(): AnthropicProvider = AnthropicProvider()
 
     @Provides
@@ -114,7 +137,8 @@ object AppModule {
         messagingReply: MessagingReplyTool,
         heartbeatContext: HeartbeatContextTool,
         knowledgeSearch: KnowledgeSearchTool,
-        knowledgeAdd: KnowledgeAddTool
+        knowledgeAdd: KnowledgeAddTool,
+        vaultTool: VaultTool
     ): ToolRegistry {
         return ToolRegistry().apply {
             register(
@@ -138,7 +162,8 @@ object AppModule {
                 schedulerTool,
                 messagingOpen, messagingRead, messagingReply,
                 heartbeatContext,
-                knowledgeSearch, knowledgeAdd
+                knowledgeSearch, knowledgeAdd,
+                vaultTool
             )
         }
     }

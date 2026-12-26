@@ -91,6 +91,18 @@ class AgentLoop @Inject constructor(
         submitContent(framed, listOf(ContentBlock.Text(framed)), memorySource = null)
     }
 
+    /**
+     * 仅当助手空闲时提交外部触发（通知批处理等后台来源），不打断进行中的用户对话。
+     * 同步占用状态，避免连续触发并发进入；忙碌时返回 false 交由调用方退避重试。
+     */
+    @Synchronized
+    fun submitExternalTriggerIfIdle(source: String, text: String): Boolean {
+        if (_state.value != AgentState.IDLE) return false
+        _state.value = AgentState.THINKING
+        submitExternalTrigger(source, text)
+        return true
+    }
+
     /** 提交带图片等多媒体内容的消息；displayText 用于会话记录与界面展示，memorySource 用于长期记忆提取 */
     fun submitContent(
         displayText: String,

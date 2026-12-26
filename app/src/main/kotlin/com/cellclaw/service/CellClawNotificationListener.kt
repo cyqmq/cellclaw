@@ -4,25 +4,28 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import com.cellclaw.CellClawApp
-import com.cellclaw.agent.AgentLoop
-import com.cellclaw.agent.AgentState
+import com.cellclaw.notifications.CapturedNotification
+import com.cellclaw.notifications.NotificationIngressFilter
+import com.cellclaw.notifications.NotificationTriage
 import com.cellclaw.security.Redaction
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import java.util.Collections
-import java.util.LinkedList
 
 class CellClawNotificationListener : NotificationListenerService() {
 
     @EntryPoint
     @InstallIn(SingletonComponent::class)
     interface NotificationListenerEntryPoint {
-        fun agentLoop(): AgentLoop
+        fun notificationInterruptCoordinator(): NotificationInterruptCoordinator
+    }
+
+    private val coordinator: NotificationInterruptCoordinator by lazy {
+        EntryPointAccessors.fromApplication(
+            applicationContext, NotificationListenerEntryPoint::class.java
+        ).notificationInterruptCoordinator()
     }
 
     override fun onListenerConnected() {
@@ -32,19 +35,43 @@ class CellClawNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        // 过滤自家通知与自家机制频道，避免递归
-        if (sbn.packageName == packageName) return
+        try {
+            handlePosted(sbn)
+        } catch (e: Exception) {
+            // 采集入口 fail-open：单条通知解析失败只记录类型，不影响监听服务继续工作
+            Log.w(TAG, "Notification handling failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun handlePosted(sbn: StatusBarNotification) {
+        if (suppressBefore > 0 && sbn.postTime > 0 && sbn.postTime < suppressBefore) return
+
+        // 入口拒收：自身包 / 银行 / 验证码 / 2FA / 健康 / blocklist / allowlist 在进入内存与 MCP 之前直接丢弃
+        val rejected = coordinator.ingressReject(sbn.packageName)
+        if (rejected != null) {
+            Log.d(TAG, "Notification rejected at ingress: $rejected")
+            return
+        }
+
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
         val channelId = notification.channelId
-        if (sbn.packageName == packageName && channelId in OWN_CHANNELS) return
-        if (suppressBefore > 0 && sbn.postTime > 0 && sbn.postTime < suppressBefore) return
-
         val rawTitle = extras.getCharSequence("android.title")?.toString().orEmpty()
         val rawText = extras.getCharSequence("android.text")?.toString().orEmpty()
         val isGroupSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
-        // 空 group summary 跳过
         if (isGroupSummary && rawTitle.isBlank() && rawText.isBlank()) return
+        val isOngoing = notification.flags and Notification.FLAG_ONGOING_EVENT != 0
+
+        // 先脱敏 + 截断 500，再做启发式分级（纯函数、零 token、同步计算）
+        val title = NotificationIngressFilter.truncate(Redaction.redact(rawTitle), MAX_TITLE_LENGTH)
+        val text = NotificationIngressFilter.truncate(Redaction.redact(rawText), MAX_TEXT_LENGTH)
+        val triage = NotificationTriage.triage(
+            priority = notification.priority,
+            category = notification.category,
+            title = title,
+            text = text,
+            isOngoing = isOngoing
+        )
 
         val messagingHistory = runCatching {
             extras.getParcelableArray(Notification.EXTRA_MESSAGES)
@@ -59,7 +86,9 @@ class CellClawNotificationListener : NotificationListenerService() {
                 ?.mapIndexedNotNull { index, action ->
                     NotificationActionInfo(
                         index = index,
-                        title = Redaction.redact(action.title?.toString().orEmpty()),
+                        title = NotificationIngressFilter.truncate(
+                            Redaction.redact(action.title?.toString().orEmpty()), 100
+                        ),
                         acceptsText = action.remoteInputs?.isNotEmpty() == true
                     )
                 }
@@ -77,11 +106,13 @@ class CellClawNotificationListener : NotificationListenerService() {
 
         val captured = CapturedNotification(
             packageName = sbn.packageName,
-            title = Redaction.redact(rawTitle),
-            text = Redaction.redact(rawText),
+            title = title,
+            text = text,
             timestamp = sbn.postTime,
             key = sbn.key,
-            history = messagingHistory.takeLast(10).map { Redaction.redact(it) },
+            history = messagingHistory.takeLast(10).map {
+                NotificationIngressFilter.truncate(Redaction.redact(it), MAX_TEXT_LENGTH)
+            },
             actions = actions,
             progress = progress,
             progressMax = progressMax,
@@ -89,91 +120,36 @@ class CellClawNotificationListener : NotificationListenerService() {
             color = color,
             channelId = channelId,
             isGroupSummary = isGroupSummary,
-            hasPicture = hasPicture
+            hasPicture = hasPicture,
+            id = CapturedNotification.makeId(sbn.packageName, sbn.key, sbn.postTime),
+            category = triage.category,
+            importance = triage.importance,
+            triageReason = triage.reason,
+            priority = notification.priority,
+            isOngoing = isOngoing
         )
 
-        synchronized(recentNotifications) {
-            recentNotifications.add(0, captured)
-            while (recentNotifications.size > MAX_NOTIFICATIONS) {
-                recentNotifications.removeAt(recentNotifications.size - 1)
-            }
-        }
-        notificationEvents.tryEmit(captured)
-
-        Log.d(TAG, "Notification from ${sbn.packageName}: ${captured.title}")
-
-        // Check if this app is a trigger
-        if (sbn.packageName in triggerApps) {
-            try {
-                val entryPoint = EntryPointAccessors.fromApplication(
-                    applicationContext, NotificationListenerEntryPoint::class.java
-                )
-                val agentLoop = entryPoint.agentLoop()
-                if (agentLoop.state.value == AgentState.IDLE) {
-                    // 通知内容属于第三方 DATA，绝不按用户指令直接提交，也不写入长期记忆
-                    agentLoop.submitExternalTrigger(
-                        source = sbn.packageName,
-                        text = "${captured.title}: ${captured.text}"
-                    )
-                    Log.d(TAG, "Forwarded notification as external data: ${captured.title}")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to trigger agent from notification: ${e.message}")
-            }
-        }
+        coordinator.onCaptured(captured)
+        Log.d(TAG, "Captured notification: ${triage.importance.wire}/${triage.category}")
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        // No-op
+        try {
+            coordinator.onRemoved(sbn.packageName, sbn.key)
+        } catch (e: Exception) {
+            Log.w(TAG, "onNotificationRemoved failed: ${e.javaClass.simpleName}")
+        }
     }
 
     companion object {
         private const val TAG = "NotifListener"
-        private const val MAX_NOTIFICATIONS = 100
+        private const val MAX_TITLE_LENGTH = 200
+        private const val MAX_TEXT_LENGTH = 500
 
         @Volatile
         var suppressBefore: Long = 0L
             private set
 
-        private val OWN_CHANNELS = setOf(
-            CellClawApp.CHANNEL_SERVICE,
-            CellClawApp.CHANNEL_APPROVALS,
-            CellClawApp.CHANNEL_ALERTS,
-            CellClawApp.CHANNEL_WAKE_WORD
-        )
-
-        val recentNotifications: MutableList<CapturedNotification> =
-            Collections.synchronizedList(LinkedList<CapturedNotification>())
-
-        val notificationEvents = MutableSharedFlow<CapturedNotification>(
-            replay = 0,
-            extraBufferCapacity = 32,
-            onBufferOverflow = BufferOverflow.DROP_OLDEST
-        )
-
         val triggerApps: MutableSet<String> = Collections.synchronizedSet(mutableSetOf<String>())
     }
 }
-
-data class NotificationActionInfo(
-    val index: Int,
-    val title: String,
-    val acceptsText: Boolean
-)
-
-data class CapturedNotification(
-    val packageName: String,
-    val title: String,
-    val text: String,
-    val timestamp: Long,
-    val key: String,
-    val history: List<String> = emptyList(),
-    val actions: List<NotificationActionInfo> = emptyList(),
-    val progress: Int? = null,
-    val progressMax: Int? = null,
-    val badgeNumber: Int? = null,
-    val color: String? = null,
-    val channelId: String? = null,
-    val isGroupSummary: Boolean = false,
-    val hasPicture: Boolean = false
-)

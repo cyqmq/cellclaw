@@ -11,6 +11,8 @@ import com.cellclaw.CellClawApp
 import com.cellclaw.R
 import com.cellclaw.agent.AgentLoop
 import com.cellclaw.approval.ApprovalQueue
+import com.cellclaw.notifications.FeedbackVote
+import com.cellclaw.service.NotificationInterruptCoordinator
 import com.cellclaw.approval.ApprovalResult
 import com.cellclaw.tools.ScreenCaptureTool
 import com.cellclaw.tools.VisionAnalyzeTool
@@ -33,6 +35,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         fun approvalQueue(): ApprovalQueue
         fun screenCaptureTool(): ScreenCaptureTool
         fun visionAnalyzeTool(): VisionAnalyzeTool
+        fun notificationInterruptCoordinator(): NotificationInterruptCoordinator
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -53,6 +56,17 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
                 if (!requestId.isNullOrBlank()) {
                     entryPoint.approvalQueue().respond(requestId, ApprovalResult.DENIED)
+                }
+            }
+            ACTION_INTERRUPT_FEEDBACK -> {
+                val decisionId = intent.getStringExtra(EXTRA_DECISION_ID)
+                val vote = FeedbackVote.fromWire(intent.getStringExtra(EXTRA_VOTE))
+                if (!decisionId.isNullOrBlank() && vote != null) {
+                    runCatching {
+                        entryPoint.notificationInterruptCoordinator().recordFeedback(decisionId, vote)
+                    }.onFailure {
+                        Log.w(TAG, "Interrupt feedback failed: ${it.javaClass.simpleName}")
+                    }
                 }
             }
             // 通知栏不再提供「全部允许」：审批必须逐项查看参数后再确认
@@ -139,6 +153,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_DENY_ONE = "com.cellclaw.DENY_ONE"
         const val ACTION_APPROVE_ALL = "com.cellclaw.APPROVE_ALL"
         const val ACTION_DENY_ALL = "com.cellclaw.DENY_ALL"
+        const val ACTION_INTERRUPT_FEEDBACK = "com.cellclaw.INTERRUPT_FEEDBACK"
+        const val EXTRA_DECISION_ID = "decision_id"
+        const val EXTRA_VOTE = "vote"
         const val EXTRA_REQUEST_ID = "request_id"
         const val KEY_REPLY = "key_reply_text"
         const val EXPLAIN_NOTIFICATION_ID = 100

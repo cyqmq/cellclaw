@@ -85,6 +85,10 @@ fun HubSettingsScreen(
     val maxIterations by viewModel.maxIterations.collectAsState()
     val mcpServerEnabled by viewModel.mcpServerEnabled.collectAsState()
     val mcpAccessToken by viewModel.mcpAccessToken.collectAsState()
+    val notificationEvidenceEnabled by viewModel.notificationEvidenceEnabled.collectAsState()
+    val serpApiConfigured by viewModel.serpApiConfigured.collectAsState()
+    val notificationBlocklist by viewModel.notificationBlocklist.collectAsState()
+    val notificationAllowlist by viewModel.notificationAllowlist.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -95,6 +99,11 @@ fun HubSettingsScreen(
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     var showIterationsDialog by rememberSaveable { mutableStateOf(false) }
     var showMcpDialog by rememberSaveable { mutableStateOf(false) }
+    var showSerpApiDialog by rememberSaveable { mutableStateOf(false) }
+    var showFilterDialog by rememberSaveable { mutableStateOf(false) }
+    var serpApiInput by rememberSaveable { mutableStateOf("") }
+    var blocklistInput by rememberSaveable { mutableStateOf("") }
+    var allowlistInput by rememberSaveable { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -517,6 +526,43 @@ fun HubSettingsScreen(
                             }
                         )
                     }
+                    ClawToggleRow(
+                        icon = Icons.Rounded.Shield,
+                        title = "通知证据核验",
+                        subtitle = if (notificationEvidenceEnabled) {
+                            "对限时/降价/订票等声明先用 SerpApi 实时检索再决定提醒；搜索失败保留原通知；来电、闹钟、消息、导航等直接送达"
+                        } else {
+                            "已关闭：通过入口过滤的通知直接送达，不做检索"
+                        },
+                        checked = notificationEvidenceEnabled,
+                        onCheckedChange = { viewModel.setNotificationEvidenceEnabled(it) },
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Key,
+                        title = "证据核验 SerpApi Key",
+                        subtitle = if (serpApiConfigured) {
+                            "已配置（Keystore 加密保存）；仅用于核验可疑营销/订票声明"
+                        } else {
+                            "未配置：缺少 Key 时不会检索，也绝不压制任何通知"
+                        },
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            serpApiInput = ""
+                            showSerpApiDialog = true
+                        }
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "通知过滤名单",
+                        subtitle = "银行/验证码/2FA/健康类包始终入口拒收；可另设黑名单与白名单",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            blocklistInput = notificationBlocklist
+                            allowlistInput = notificationAllowlist
+                            showFilterDialog = true
+                        }
+                    )
                     ClawSettingRow(
                         icon = Icons.Rounded.AutoAwesome,
                         title = "技能",
@@ -632,9 +678,79 @@ fun HubSettingsScreen(
                     )
                 }
                 Text(
-                    "工具：getCurrentNotifications / waitForNotification / stopWaitingForNotification；SSE 推送 notifications/message；限流 100 次/15 分钟。",
+                    "工具：getCurrentNotifications / waitForNotification / stopWaitingForNotification / getNotificationDigest / getInterruptDecisions / recordInterruptionFeedback / dismissNotification / dismissNotifications / markNotificationsOpened；支持 ?level=critical 过滤；SSE 推送 notifications/message；限流 100 次/15 分钟。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        )
+    }
+
+    if (showSerpApiDialog) {
+        ClawDialog(
+            onDismissRequest = { showSerpApiDialog = false },
+            icon = Icons.Rounded.Shield,
+            title = "证据核验 SerpApi Key",
+            confirmLabel = "保存",
+            onConfirm = {
+                viewModel.saveSerpApiKey(serpApiInput)
+                serpApiInput = ""
+                showSerpApiDialog = false
+            },
+            dismissLabel = if (serpApiConfigured) "清除 Key" else "取消",
+            onDismiss = {
+                if (serpApiConfigured) viewModel.clearSerpApiKey()
+                serpApiInput = ""
+                showSerpApiDialog = false
+            },
+            text = {
+                Text(
+                    "用于对“限时、降价、订票”等声明做实时检索核验。Key 以 Android Keystore 加密保存，不会出现在导出备份中。未配置或检索失败时保留原通知，绝不静默。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = serpApiInput,
+                    onValueChange = { serpApiInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(if (serpApiConfigured) "输入新 Key 以替换" else "SerpApi API Key") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                )
+            }
+        )
+    }
+
+    if (showFilterDialog) {
+        ClawDialog(
+            onDismissRequest = { showFilterDialog = false },
+            icon = Icons.Rounded.Tune,
+            title = "通知过滤名单",
+            confirmLabel = "保存",
+            onConfirm = {
+                viewModel.setNotificationLists(blocklistInput, allowlistInput)
+                showFilterDialog = false
+            },
+            dismissLabel = "取消",
+            text = {
+                Text(
+                    "银行、验证码、2FA、健康类包（.banking/.bank/.authenticator/.otp/.health/.medical/.2fa/.totp）与 CellClaw 自身通知始终在入口拒收，不进入内存、不上送 MCP、也不参与核验。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = blocklistInput,
+                    onValueChange = { blocklistInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("黑名单包名（逗号或空格分隔）") }
+                )
+                OutlinedTextField(
+                    value = allowlistInput,
+                    onValueChange = { allowlistInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("白名单（留空=不限制；非空时只采集名单内）") }
                 )
             }
         )

@@ -257,6 +257,21 @@ class AppConfig @Inject constructor(
         return token
     }
 
+    /** 通知证据核验（SerpApi）；缺 key 或搜索失败时一律保留原通知 */
+    var notificationEvidenceEnabled: Boolean
+        get() = prefs.getBoolean("notification_evidence_enabled", true)
+        set(value) = prefs.edit().putBoolean("notification_evidence_enabled", value).apply()
+
+    /** 通知包名黑名单（逗号/空白分隔），命中的包在入口直接拒收 */
+    var notificationBlocklist: String
+        get() = prefs.getString("notification_blocklist", "") ?: ""
+        set(value) = prefs.edit().putString("notification_blocklist", value).apply()
+
+    /** 通知包名白名单（为空表示不限制；非空时只采集名单内的包） */
+    var notificationAllowlist: String
+        get() = prefs.getString("notification_allowlist", "") ?: ""
+        set(value) = prefs.edit().putString("notification_allowlist", value).apply()
+
     companion object {
         private const val KEY_MAX_ITERATIONS = "max_iterations"
         private const val MIN_MAX_ITERATIONS = 3

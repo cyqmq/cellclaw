@@ -122,7 +122,28 @@ class CellClawApp : Application(), Configuration.Provider {
             setShowBadge(false)
         }
 
-        manager.createNotificationChannels(listOf(serviceChannel, approvalChannel, alertChannel, wakeWordChannel))
+        val interruptionChannel = NotificationChannel(
+            CHANNEL_INTERRUPTIONS,
+            "已核验提醒",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "证据核验后的替换通知与需要你处理的重要提醒（有声）"
+        }
+
+        val quietChannel = NotificationChannel(
+            CHANNEL_QUIET_DECISIONS,
+            "已静默通知汇总",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "已为你静默的通知与建议复核汇总（无声、不打扰）"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+
+        manager.createNotificationChannels(
+            listOf(serviceChannel, approvalChannel, alertChannel, wakeWordChannel, interruptionChannel, quietChannel)
+        )
     }
 
     companion object {
@@ -130,5 +151,7 @@ class CellClawApp : Application(), Configuration.Provider {
         const val CHANNEL_APPROVALS = "cellclaw_approvals"
         const val CHANNEL_ALERTS = "cellclaw_alerts"
         const val CHANNEL_WAKE_WORD = "cellclaw_wake_word"
+        const val CHANNEL_INTERRUPTIONS = "cellclaw_interruptions"
+        const val CHANNEL_QUIET_DECISIONS = "cellclaw_quiet_decisions"
     }
 }

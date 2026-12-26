@@ -57,6 +57,8 @@ import com.cellclaw.config.AppConfig
 import com.cellclaw.BuildConfig
 import com.cellclaw.provider.ProviderManager
 import com.cellclaw.service.CellClawService
+import com.cellclaw.service.InterruptNotifier
+import com.cellclaw.service.NotificationInterruptCoordinator
 import com.cellclaw.service.overlay.OverlayService
 import com.cellclaw.ui.components.ClawDialog
 import com.cellclaw.ui.components.ClawIconBadge
@@ -77,6 +79,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var appConfig: AppConfig
     @Inject lateinit var providerManager: ProviderManager
     @Inject lateinit var updateManager: UpdateManager
+    @Inject lateinit var notificationInterruptCoordinator: NotificationInterruptCoordinator
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -90,6 +93,7 @@ class MainActivity : ComponentActivity() {
         ThemeModeHolder.init(this)
         ThemeModeHolder.update(appConfig.themeMode)
         handleUpdateIntent(intent)
+        handleInterruptIntent(intent)
 
         // Handle debug setup via adb: am start -n com.cellclaw/.ui.MainActivity
         //   --es provider "openrouter" --es api_key "sk-or-..." --es model "google/gemini-2.5-flash"
@@ -450,6 +454,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleUpdateIntent(intent)
+        handleInterruptIntent(intent)
+    }
+
+    /** 点按 CellClaw 的「已核验/安全提醒」通知进入时，标记对应通知已查看（解除高优未打开清理限制）。 */
+    private fun handleInterruptIntent(intent: Intent?) {
+        val notificationId = intent?.getStringExtra(InterruptNotifier.EXTRA_INTERRUPT_NOTIFICATION_ID)
+        if (!notificationId.isNullOrBlank()) {
+            notificationInterruptCoordinator.markOpenedByNotificationId(notificationId)
+            intent.removeExtra(InterruptNotifier.EXTRA_INTERRUPT_NOTIFICATION_ID)
+        }
     }
 
     private fun handleUpdateIntent(intent: Intent?) {

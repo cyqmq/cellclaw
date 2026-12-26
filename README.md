@@ -18,7 +18,12 @@
 - 🔐 **本地加密** —— API Key 用 Android Keystore 加密，无遥测、无追踪
 - 🛡️ **可靠执行** —— 供应商限速 AIMD 与响应头限速、重复调用守卫、崩溃后检查点续跑、工具结果 DATA 栅栏与 taint 审批
 - 🧩 **确定性技能重放** —— 技能可声明固定动作序列、参数与终态校验器，零 LLM 调用完成并验证成功；需要验证码/补充输入时暂停等待人工回复后继续
-- 🔌 **本地通知 MCP** —— 仅监听 `127.0.0.1:8765`，通过 MCP JSON-RPC 暴露 `getCurrentNotifications` / `waitForNotification` / `stopWaitingForNotification` 与 SSE `notifications/message` 推送；Bearer 令牌鉴权、限流与 DNS rebinding 防护
+- 🔌 **本地通知 MCP** —— 仅监听 `127.0.0.1:8765`，通过 MCP JSON-RPC 暴露 `getCurrentNotifications` / `waitForNotification` / `stopWaitingForNotification` / `getNotificationDigest` / `getInterruptDecisions` / `recordInterruptionFeedback` / `dismissNotification` / `dismissNotifications` / `markNotificationsOpened` 与 SSE `notifications/message` 推送；支持 `?level=critical` 分级过滤、先分组再打开、批量清除确认门；Bearer 令牌鉴权、限流与 DNS rebinding 防护
+- 🧭 **零 LLM 通知分级与入口拒收** —— 采集时同步按 priority/category/ongoing 分级（critical / important / informational / noise），无需模型调用；银行、验证码、2FA、健康类包名与自身包、黑/白名单在入口直接拒收，不进入内存、不上送 MCP；文本统一脱敏并截断 500 字
+- 🛡️ **证据验证后再打扰** —— 对限时、降价、订票、安全声明等非即时通知先用 SerpApi 实时检索核验，再决定替换为「已核验 / 安全提醒 · 简洁原因 + 可检查来源」或静默；搜索或评估失败一律保留原通知；来电、闹钟、消息、邮件、社交、导航、系统、进度等类别 fail-open 直接送达
+- 🔁 **反馈回路与双通道** —— 替换通知自带「下次安静 / 应该提醒」按钮，反馈只形成带时间衰减的概率倾向（仅将聚合计数落盘，不含任何通知内容），不固化成按应用静音的硬规则；有声「已核验提醒」与静音「已静默通知汇总（建议复核 recap）」分通道，全部决策可审计（内存中，不落盘）
+- 💾 **零落盘内存环** —— 通知仅驻留内存：最多 500 条 / 1 小时 / 按 id 去重，绝不写入磁盘；digest 只给顶 5（上限 10）条 + “…and N more” + 唯一应用计数；触发类应用按 30 秒批量交付（pending 上限 200，失败 5s×n 退避重试，跳过 group summary）
+- 🔐 **只写保险库** —— `vault.manage` 可把密码/密钥加密保存、列出条目、删除或校验候选值，但永不回读明文，从接口层杜绝把密码交给模型或写进聊天记录
 - 🧠 **长期记忆** —— 自动记住你的称呼、偏好与明确要求记住的事，并在后续对话中作为背景资料带入；只保存在本机
 - 📚 **本地资料与证据问答** —— 导入 txt / md 文本资料，检索命中后按编号 `[n]` 引用；资料不足时客户端会强制返回固定拒答文案，敏感资料仅端侧模型可用
 
