@@ -104,7 +104,11 @@ class CellClawAccessibility : AccessibilityService() {
         Log.d(TAG, "Accessibility service connected (${screenWidth}x${screenHeight})")
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        event?.packageName?.toString()?.takeIf { it.isNotBlank() }?.let {
+            AccessibilityBridge.onForegroundPackageChanged(it)
+        }
+    }
 
     override fun onInterrupt() {}
 

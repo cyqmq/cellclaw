@@ -10,6 +10,7 @@ import com.cellclaw.memory.ConversationStore
 import com.cellclaw.memory.EvidencePolicy
 import com.cellclaw.memory.KnowledgeHit
 import com.cellclaw.memory.KnowledgeStore
+import com.cellclaw.memory.SelfEvaluator
 import com.cellclaw.memory.SemanticMemory
 import com.cellclaw.memory.UserUtterance
 import com.cellclaw.provider.*
@@ -17,12 +18,19 @@ import com.cellclaw.security.CloudRequestSanitizer
 import com.cellclaw.security.LocalEndpoint
 import com.cellclaw.security.Redaction
 import com.cellclaw.skills.Skill
+import com.cellclaw.skills.SkillFallback
+import com.cellclaw.skills.SkillGateStore
 import com.cellclaw.skills.SkillRegistry
+import com.cellclaw.skills.SkillReplayCallbacks
+import com.cellclaw.skills.SkillReplayEngine
+import com.cellclaw.skills.SkillReplayOutcome
+import com.cellclaw.skills.PendingSkillGate
 import com.cellclaw.tools.ToolInputValidator
 import com.cellclaw.tools.ToolRegistry
 import com.cellclaw.tools.ToolResult
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
@@ -48,7 +56,9 @@ class AgentLoop @Inject constructor(
     private val heartbeatManagerProvider: Provider<HeartbeatManager>,
     private val rateController: AdaptiveRateController,
     private val checkpointStore: CheckpointStore,
-    private val openRouterQuotaClient: OpenRouterQuotaClient
+    private val openRouterQuotaClient: OpenRouterQuotaClient,
+    private val skillReplayEngine: SkillReplayEngine,
+    private val skillGateStore: SkillGateStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
@@ -97,6 +107,19 @@ class AgentLoop @Inject constructor(
             heartbeatJob = null
             try {
                 _state.value = AgentState.THINKING
+                conversationHistory.add(Message(Role.USER, content))
+                conversationStore.addMessage("user", displayText)
+                _events.emit(AgentEvent.UserMessage(displayText))
+
+                // 如果存在待补充的人工 gate，本轮用户输入就是 gate 的回复（不进入普通对话/长期记忆）
+                val pendingGate = skillGateStore.current()?.takeIf {
+                    it.conversationId == conversationStore.currentId()
+                }
+                if (pendingGate != null) {
+                    resumeSkillGateInternal(pendingGate, displayText)
+                    return@launch
+                }
+
                 if (!memorySource.isNullOrBlank()) {
                     runCatching {
                         withContext(UserUtterance(memorySource)) {
@@ -104,9 +127,10 @@ class AgentLoop @Inject constructor(
                         }
                     }.onFailure { Log.w(TAG, "Memory extraction failed: ${it.message}") }
                 }
-                conversationHistory.add(Message(Role.USER, content))
-                conversationStore.addMessage("user", displayText)
-                _events.emit(AgentEvent.UserMessage(displayText))
+                if (activeSkill != null && activeSkill.isDeterministic) {
+                    runDeterministicSkill(activeSkill)
+                    return@launch
+                }
                 runAgentLoop(activeSkill, heartbeatRun = false)
             } catch (e: CancellationException) {
                 // 只有仍是当前对话任务时才把状态复位，避免旧任务覆盖新任务的状态
@@ -132,6 +156,7 @@ class AgentLoop @Inject constructor(
         heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
+        runCatching { skillGateStore.clear() }
         scope.launch {
             val id = conversationStore.createConversation()
             conversationHistory.clear()
@@ -147,6 +172,7 @@ class AgentLoop @Inject constructor(
         heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
+        runCatching { skillGateStore.clear() }
         scope.launch {
             conversationStore.switchTo(id)
             loadStoredHistory()
@@ -164,6 +190,7 @@ class AgentLoop @Inject constructor(
         currentSkill = null
         _state.value = AgentState.IDLE
         checkpointStore.clear(conversationStore.currentId())
+        skillGateStore.clear()
         scope.launch {
             conversationStore.clearCurrentConversation()
             loadStoredHistory()
@@ -215,7 +242,10 @@ class AgentLoop @Inject constructor(
         chatJob = null
         heartbeatJob = null
         currentSkill = null
-        runCatching { checkpointStore.clear(conversationStore.currentId()) }
+        runCatching {
+            checkpointStore.clear(conversationStore.currentId())
+            skillGateStore.clear()
+        }
         _state.value = AgentState.IDLE
     }
 
@@ -350,6 +380,7 @@ class AgentLoop @Inject constructor(
         var hadToolCallsThisRun = false
         var evidenceSearchPerformed = false
         var evidenceIds: Set<Int> = emptySet()
+        var evidenceDocs: Map<Int, String> = emptyMap()
         var autoEvidenceText = ""
         var taintedByExternalData = false
         var repeatBlocked = false
@@ -396,6 +427,7 @@ class AgentLoop @Inject constructor(
                 if (hits.isNotEmpty()) {
                     evidenceSearchPerformed = true
                     evidenceIds = hits.indices.map { it + 1 }.toSet()
+                    evidenceDocs = hits.mapIndexed { index, hit -> (index + 1) to hit.content }.toMap()
                     autoEvidenceText = EvidencePolicy.formatDocuments(hits)
                     taintedByExternalData = true
                 }
@@ -503,7 +535,7 @@ class AgentLoop @Inject constructor(
             val isFinalAnswer = response.stopReason != StopReason.TOOL_USE || toolCalls.isEmpty()
             val rawVisibleText = textParts.joinToString("")
             val visibleText = if (!heartbeatRun && isFinalAnswer && evidenceSearchPerformed) {
-                EvidencePolicy.verify(rawVisibleText, searchPerformed = true, evidenceIds = evidenceIds)
+                SelfEvaluator.evaluate(rawVisibleText, evidenceDocs, searchPerformed = true).answer
             } else {
                 rawVisibleText
             }
@@ -726,9 +758,16 @@ class AgentLoop @Inject constructor(
                     if (call.name == "knowledge.search") {
                         evidenceSearchPerformed = true
                         val data = result.data as? JsonObject
-                        evidenceIds = data?.get("documents")?.jsonArray?.mapNotNull { element ->
+                        val docsArray = data?.get("documents")?.jsonArray
+                        evidenceIds = docsArray?.mapNotNull { element ->
                             element.jsonObject["id"]?.jsonPrimitive?.intOrNull
                         }?.toSet().orEmpty()
+                        evidenceDocs = docsArray?.mapNotNull { element ->
+                            val obj = element.jsonObject
+                            val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                            val content = obj["content"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                            id to content
+                        }?.toMap().orEmpty()
                     }
                     if (result.success && TaintPolicy.isExternalContent(call.name)) {
                         taintedByExternalData = true
@@ -819,11 +858,132 @@ class AgentLoop @Inject constructor(
         }
     }
 
+    private fun replayCallbacks(skill: Skill) = SkillReplayCallbacks(
+        approve = { toolName, params, forceAsk, description ->
+            checkApproval(
+                toolName = toolName,
+                params = params,
+                activeSkill = skill,
+                forceAsk = forceAsk,
+                customDescription = description
+            )
+        },
+        onToolStart = { name, params ->
+            _events.emit(AgentEvent.ToolCallStart(name, params))
+        },
+        onToolResult = { name, result ->
+            _events.emit(AgentEvent.ToolCallResult(name, result))
+        }
+    )
+
+    private suspend fun emitReplayText(text: String) {
+        conversationHistory.add(Message.assistant(text))
+        conversationStore.addMessage("assistant", text)
+        _events.emit(AgentEvent.AssistantText(text))
+        _events.emit(AgentEvent.AssistantTurnComplete(text))
+    }
+
+    private suspend fun runDeterministicSkill(skill: Skill) {
+        val conversationId = conversationStore.currentId()
+        _state.value = AgentState.THINKING
+        val outcome = skillReplayEngine.execute(
+            skill = skill,
+            conversationId = conversationId,
+            callbacks = replayCallbacks(skill)
+        )
+        handleReplayOutcome(skill, outcome)
+    }
+
+    private suspend fun resumeSkillGateInternal(gate: PendingSkillGate, input: String) {
+        val conversationId = conversationStore.currentId()
+        val skill = skillRegistry.skills.value.find { it.id == gate.skillId }
+        if (skill == null) {
+            skillGateStore.clear()
+            emitReplayText("技能已不存在，已取消待补充的输入。")
+            _state.value = AgentState.IDLE
+            return
+        }
+        val trimmed = input.trim()
+        if (trimmed.lowercase() in CANCEL_WORDS) {
+            skillGateStore.clear()
+            emitReplayText("已取消技能「${skill.name}」。")
+            _state.value = AgentState.IDLE
+            return
+        }
+        val params = runCatching {
+            json.decodeFromString<Map<String, String>>(gate.paramsJson)
+        }.getOrDefault(emptyMap())
+        val gateInputs = runCatching {
+            json.decodeFromString<Map<String, String>>(gate.gateInputsJson)
+        }.getOrDefault(emptyMap()) + (gate.key to trimmed)
+        val priorResults = runCatching {
+            json.decodeFromString<List<ToolResult>>(gate.resultsJson)
+        }.getOrDefault(emptyList())
+        val outcome = skillReplayEngine.execute(
+            skill = skill,
+            conversationId = conversationId,
+            initialParams = params + (gate.key to trimmed),
+            startIndex = gate.actionIndex,
+            gateInputs = gateInputs,
+            priorResults = priorResults,
+            callbacks = replayCallbacks(skill)
+        )
+        handleReplayOutcome(skill, outcome)
+    }
+
+    private suspend fun handleReplayOutcome(skill: Skill, outcome: SkillReplayOutcome) {
+        val conversationId = conversationStore.currentId()
+        when (outcome) {
+            is SkillReplayOutcome.Success -> {
+                skillGateStore.clear()
+                checkpointStore.clear(conversationId)
+                emitReplayText(outcome.message)
+                _state.value = AgentState.IDLE
+            }
+            is SkillReplayOutcome.GateRequired -> {
+                val gate = PendingSkillGate(
+                    token = outcome.token,
+                    conversationId = conversationId,
+                    skillId = skill.id,
+                    actionIndex = outcome.actionIndex,
+                    gateType = outcome.gateType,
+                    key = outcome.key,
+                    prompt = outcome.prompt,
+                    paramsJson = json.encodeToString(outcome.params),
+                    gateInputsJson = json.encodeToString(outcome.gateInputs),
+                    resultsJson = json.encodeToString(outcome.results)
+                )
+                skillGateStore.save(gate)
+                val message = if (outcome.gateType.equals("captcha", ignoreCase = true)) {
+                    "需要你手动完成验证：${outcome.prompt}\n请在对话里直接回复验证码或结果以继续；技能不会尝试绕过验证。回复「取消」可退出。"
+                } else {
+                    "需要你补充：${outcome.prompt}\n直接回复即可继续技能「${skill.name}」；回复「取消」可退出。"
+                }
+                emitReplayText(message)
+                _state.value = AgentState.IDLE
+            }
+            is SkillReplayOutcome.Failed -> {
+                if (skill.fallback == SkillFallback.SOFT && !outcome.terminatedByPolicy) {
+                    skillGateStore.clear()
+                    emitReplayText("确定性重放未通过终态校验：${outcome.reason}\n已回退到 AI 助手继续尝试。")
+                    _state.value = AgentState.THINKING
+                    runAgentLoop(skill, heartbeatRun = false)
+                } else {
+                    skillGateStore.clear()
+                    checkpointStore.clear(conversationId)
+                    emitReplayText("技能「${skill.name}」执行失败：${outcome.reason}")
+                    _state.value = AgentState.IDLE
+                }
+            }
+        }
+    }
+
     private suspend fun checkApproval(
         toolName: String,
         params: JsonObject,
         activeSkill: Skill?,
-        forceAsk: Boolean = false
+        forceAsk: Boolean = false,
+        customDescription: String? = null
     ): Boolean {
         val configured = autonomyPolicy.getPolicy(toolName)
         val effective = if (forceAsk && configured == ToolApprovalPolicy.AUTO) {
@@ -852,8 +1012,11 @@ class AgentLoop @Inject constructor(
                         "允许执行「${meta.title}」？${meta.description}"
                     }
                 }
-                val description = if (paramSummary.isBlank()) baseDescription
-                else "$baseDescription\n参数：$paramSummary"
+                val description = when {
+                    customDescription != null -> customDescription
+                    paramSummary.isBlank() -> baseDescription
+                    else -> "$baseDescription\n参数：$paramSummary"
+                }
                 val request = ApprovalRequest(
                     toolName = toolName,
                     parameters = params,
@@ -963,6 +1126,7 @@ class AgentLoop @Inject constructor(
 
     companion object {
         private const val TAG = "AgentLoop"
+        private val CANCEL_WORDS = setOf("取消", "退出", "cancel", "stop")
         private const val MAX_STREAM_RETRIES = 2
         private const val RETRY_BASE_DELAY_MS = 1200L
         private val TRANSIENT_CODE_REGEX = Regex("""\b(?:408|429|5\d\d)\b""")

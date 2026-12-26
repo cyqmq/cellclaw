@@ -24,12 +24,22 @@ object AccessibilityBridge {
     var isServiceConnected: Boolean = false
         private set
 
+    /** 最近一次无障碍事件的前台包名；未知时为 null（黑名单/白名单策略 fail-closed） */
+    @Volatile
+    var foregroundPackage: String? = null
+        private set
+
+    fun onForegroundPackageChanged(packageName: String?) {
+        if (!packageName.isNullOrBlank()) foregroundPackage = packageName
+    }
+
     fun onServiceConnected() {
         isServiceConnected = true
     }
 
     fun onServiceDisconnected() {
         isServiceConnected = false
+        foregroundPackage = null
     }
 
     /**

@@ -5,6 +5,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
@@ -25,8 +27,9 @@ class SkillRegistry @Inject constructor(
     val skills: StateFlow<List<Skill>> = _skills.asStateFlow()
 
     private val skillsDir: File get() = File(context.filesDir, "skills")
+    private val persistJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
-    private val builtinOrder = listOf("daily_briefing", "quick_reply", "smart_reply")
+    private val builtinOrder = listOf("daily_briefing", "quick_reply", "smart_reply", "battery_check")
 
     init {
         loadBundledSkills()
@@ -202,6 +205,11 @@ class SkillRegistry @Inject constructor(
         appendLine("# ${skill.name}")
         appendLine("category: ${skill.category}")
         appendLine("enabled: ${skill.enabled}")
+        if (skill.mode == SkillMode.DETERMINISTIC) appendLine("mode: deterministic")
+        if (skill.fallback == SkillFallback.HARD) appendLine("fallback: hard")
+        skill.deviceId?.let { appendLine("device_id: $it") }
+        if (skill.allowPackages.isNotEmpty()) appendLine("allow_packages: ${skill.allowPackages.joinToString(",")}")
+        if (skill.denyPackages.isNotEmpty()) appendLine("deny_packages: ${skill.denyPackages.joinToString(",")}")
         appendLine()
         if (skill.description.isNotBlank()) {
             appendLine("## Description")
@@ -221,6 +229,31 @@ class SkillRegistry @Inject constructor(
         if (skill.tools.isNotEmpty()) {
             appendLine("## Tools")
             skill.tools.forEach { appendLine("- $it") }
+            appendLine()
+        }
+        if (skill.mode == SkillMode.DETERMINISTIC) {
+            appendLine("## Params")
+            appendLine("```json")
+            appendLine(persistJson.encodeToString(skill.params))
+            appendLine("```")
+            appendLine()
+            appendLine("## Actions")
+            appendLine("```json")
+            appendLine(persistJson.encodeToString(skill.actions))
+            appendLine("```")
+            appendLine()
+            skill.endValidator?.let { validator ->
+                appendLine("## EndState")
+                appendLine("```json")
+                appendLine(persistJson.encodeToString(validator))
+                appendLine("```")
+                appendLine()
+            }
+            if (skill.responseTemplate.isNotBlank()) {
+                appendLine("## Response")
+                appendLine(skill.responseTemplate)
+                appendLine()
+            }
         }
     }
 }

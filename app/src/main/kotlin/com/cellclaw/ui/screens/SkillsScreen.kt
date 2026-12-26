@@ -35,6 +35,8 @@ import com.cellclaw.agent.ToolMeta
 import com.cellclaw.agent.ToolRisk
 import com.cellclaw.skills.Skill
 import com.cellclaw.skills.SkillCategories
+import com.cellclaw.skills.SkillFallback
+import com.cellclaw.skills.SkillMode
 import com.cellclaw.skills.SkillRisk
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccents
@@ -421,6 +423,13 @@ fun SkillsScreen(
             confirmContentColor = if (isHigh) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
             dismissLabel = "取消",
             text = {
+                if (target.isDeterministic && hasRealAccess) {
+                    Text(
+                        "确定性技能：不调用模型，按固定动作执行，最后由终态校验判断是否成功。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 if (hasRealAccess) {
                     Text(
                         "这不是预演：会真实读取设备上的内容。",
@@ -546,6 +555,13 @@ private fun SkillCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     SkillRiskBadge(risk)
+                    if (skill.isDeterministic) {
+                        ClawTag(
+                            text = "确定性",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                     if (!skill.enabled) {
                         ClawTag(
                             text = "已停用",
@@ -973,7 +989,18 @@ private fun SkillEditorDialog(
                 category = category,
                 enabled = initial?.enabled ?: true,
                 builtin = initial?.builtin ?: false,
-                overridden = initial?.overridden ?: false
+                overridden = initial?.overridden ?: false,
+                mode = initial?.mode ?: SkillMode.AGENT,
+                params = initial?.params ?: emptyList(),
+                actions = initial?.actions ?: emptyList(),
+                endValidator = initial?.endValidator,
+                fallback = initial?.fallback ?: SkillFallback.SOFT,
+                responseTemplate = initial?.responseTemplate.orEmpty(),
+                allowPackages = initial?.allowPackages ?: emptyList(),
+                denyPackages = initial?.denyPackages ?: emptyList(),
+                deviceId = initial?.deviceId,
+                sourceHash = initial?.sourceHash.orEmpty(),
+                source = initial?.source ?: "local"
             )
         )
     }
