@@ -1,28 +1,27 @@
 package com.cellclaw.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AddComment
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.memory.ConversationSummary
+import com.cellclaw.ui.components.*
+import com.cellclaw.ui.theme.ClawAccents
 import com.cellclaw.ui.viewmodel.HistoryViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -30,9 +29,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 历史会话页：查看、打开、删除过往会话，或新建一个空会话。
+ * 历史会话 · Bloom 版
+ * 顶部渐变概览 + 当前会话高亮卡片列表；每条会话可继续或删除，空态可一键开启新对话。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(
     onBack: () -> Unit,
@@ -44,113 +43,146 @@ fun HistoryScreen(
     val currentId by viewModel.currentId.collectAsState()
     var deleteTarget by remember { mutableStateOf<ConversationSummary?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("历史会话") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                },
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        ClawAuroraBackdrop(modifier = Modifier.fillMaxWidth().height(360.dp).align(Alignment.TopCenter))
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            ClawTopBar(
+                title = "聊天历史",
+                subtitle = if (conversations.isEmpty()) "会话记录" else "共 ${conversations.size} 个会话",
+                onBack = onBack,
                 actions = {
-                    TextButton(onClick = onNewConversation) {
-                        Icon(Icons.Default.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("新对话")
-                    }
+                    ClawIconButton(
+                        icon = Icons.Rounded.AddComment,
+                        contentDescription = "新对话",
+                        onClick = onNewConversation,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 }
             )
-        }
-    ) { padding ->
-        if (conversations.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(72.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
-                            )
+
+            if (conversations.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ClawEmptyState(
+                        icon = Icons.Rounded.History,
+                        title = "还没有历史会话",
+                        message = "在聊天页发送第一条消息后，会话会自动保存在这里。",
+                        actionLabel = "开始新对话",
+                        onAction = onNewConversation
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "hero") {
+                        ClawHeroCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            gradient = ClawAccents.gradientLagoon,
+                            shape = RoundedCornerShape(30.dp),
+                            contentPadding = PaddingValues(20.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color.White.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Forum,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(27.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "共 ${conversations.size} 个会话",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        "点击任意会话即可继续聊天",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.9f)
+                                    )
+                                }
+                                Surface(
+                                    onClick = onNewConversation,
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    contentColor = Color.White
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("新对话", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Text("还没有历史会话", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "在聊天页发送第一条消息后，会话会自动保存在这里。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(20.dp))
-                    Button(onClick = onNewConversation) {
-                        Icon(Icons.Default.AddComment, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("开始新对话")
+
+                    items(conversations, key = { it.id }) { conversation ->
+                        ConversationRow(
+                            conversation = conversation,
+                            isCurrent = conversation.id == currentId,
+                            onClick = { onOpenConversation(conversation.id) },
+                            onDelete = { deleteTarget = conversation }
+                        )
                     }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item {
-                    Text(
-                        "共 ${conversations.size} 个会话 · 点击继续聊天",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
-                    )
-                }
-                items(conversations, key = { it.id }) { conversation ->
-                    ConversationRow(
-                        conversation = conversation,
-                        isCurrent = conversation.id == currentId,
-                        onClick = { onOpenConversation(conversation.id) },
-                        onDelete = { deleteTarget = conversation }
-                    )
                 }
             }
         }
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
+        ClawDialog(
             onDismissRequest = { deleteTarget = null },
-            icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
-            title = { Text("删除这个会话？") },
+            icon = Icons.Rounded.DeleteOutline,
+            iconTint = MaterialTheme.colorScheme.error,
+            title = "删除这个会话？",
+            confirmLabel = "删除",
+            onConfirm = {
+                viewModel.deleteConversation(target.id)
+                deleteTarget = null
+            },
+            confirmContainerColor = MaterialTheme.colorScheme.error,
+            confirmContentColor = MaterialTheme.colorScheme.onError,
+            dismissLabel = "取消",
             text = {
-                Text("「${target.title}」及其中的 ${target.messageCount} 条消息将被永久删除，无法恢复。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteConversation(target.id)
-                        deleteTarget = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("删除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+                Text(
+                    "「${target.title}」及其中的 ${target.messageCount} 条消息将被永久删除，无法恢复。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         )
     }
@@ -165,62 +197,47 @@ private fun ConversationRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.surfaceContainerLow
-        ),
+    ClawCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(26.dp),
         border = BorderStroke(
             1.dp,
-            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant
-        )
+            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        contentPadding = PaddingValues(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.ChatBubbleOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ClawIconBadge(
+                icon = if (isCurrent) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline,
+                tint = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                container = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                size = 42.dp,
+                iconSize = 21.dp
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         conversation.title,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isCurrent) {
                         Spacer(Modifier.width(6.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                "当前",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        ClawTag(
+                            text = "当前",
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
                     }
                 }
                 Spacer(Modifier.height(3.dp))
@@ -232,31 +249,46 @@ private fun ConversationRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    "${formatConversationTime(conversation.lastTimestamp)} · ${conversation.messageCount} 条消息",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "${formatConversationTime(conversation.lastTimestamp)} · ${conversation.messageCount} 条消息",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(
-                        Icons.Default.MoreVert,
+                        Icons.Rounded.MoreVert,
                         contentDescription = "会话操作",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 DropdownMenu(
                     expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false }
+                    onDismissRequest = { menuOpen = false },
+                    shape = RoundedCornerShape(22.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     DropdownMenuItem(
                         text = {
-                            Text("删除会话", color = MaterialTheme.colorScheme.error)
+                            Text(
+                                "删除会话",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.titleSmall
+                            )
                         },
                         leadingIcon = {
                             Icon(
-                                Icons.Default.DeleteOutline,
+                                Icons.Rounded.DeleteOutline,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.error
                             )

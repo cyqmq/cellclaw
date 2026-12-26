@@ -1,117 +1,190 @@
 package com.cellclaw.ui.screens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
+import com.cellclaw.ui.components.*
+import com.cellclaw.ui.theme.ClawAccents
 
 /**
- * 快速入门 / 配置向导：一步步配服务商与模型，避免首次引导页过长。
+ * 快速入门 · Bloom 版：Hero 标题 + 四步编号卡 + 两个直达按钮。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickStartScreen(
     onBack: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("快速入门") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                }
-            )
-        }
-    ) { padding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        ClawAuroraBackdrop(modifier = Modifier.fillMaxWidth().height(380.dp).align(Alignment.TopCenter))
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .statusBarsPadding()
         ) {
-            Text(
-                "四步配好 CellClaw，即可开始对话。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            StepCard(1, "连接服务商", "在「设置 → 模型与服务 → 模型管理」添加一个模型，填入 API Token 并测试连接。")
-            StepCard(2, "设为默认", "把测好的模型设为当前，聊天页顶部会显示当前模型与状态。")
-            StepCard(3, "选择使用方式", "仅应用内使用即可基础聊天；想要悬浮球 / 通知栏 / 识屏，去「设备能力与权限」开启。")
-            StepCard(4, "开始对话", "回到聊天页直接输入；也可点「+」添加文件 / 图片 / 技能。")
+            ClawTopBar(title = "快速入门", subtitle = "4 步开始对话", onBack = onBack)
 
-            OutlinedButton(
-                onClick = onOpenModels,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("去添加模型") }
-            OutlinedButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("去设备能力与权限") }
-            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ClawHeroCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    gradient = ClawAccents.gradientLagoon,
+                    shape = RoundedCornerShape(32.dp),
+                    contentPadding = PaddingValues(22.dp)
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.White.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.RocketLaunch,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            "四步配好 CellClaw",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "从连接模型到开始对话，几分钟即可完成。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+
+                StepCard(
+                    index = "1",
+                    icon = Icons.Rounded.Key,
+                    title = "连接服务商",
+                    body = "在「设置 → 模型与服务 → 模型管理」添加一个模型，填入 API Token 并测试连接。",
+                    gradient = ClawAccents.gradientHero
+                )
+                StepCard(
+                    index = "2",
+                    icon = Icons.Rounded.CheckCircle,
+                    title = "设为默认",
+                    body = "把测好的模型设为当前，聊天页顶部会显示当前模型与状态。",
+                    gradient = ClawAccents.gradientLagoon
+                )
+                StepCard(
+                    index = "3",
+                    icon = Icons.Rounded.Tune,
+                    title = "选择使用方式",
+                    body = "仅应用内使用即可基础聊天；想要悬浮球 / 通知栏 / 识屏，去「设备能力与权限」开启。",
+                    gradient = ClawAccents.gradientDawn
+                )
+                StepCard(
+                    index = "4",
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "开始对话",
+                    body = "回到聊天页直接输入；也可点「+」添加文件 / 图片 / 技能。",
+                    gradient = ClawAccents.gradientSunset
+                )
+
+                Spacer(Modifier.height(4.dp))
+                ClawPrimaryButton(
+                    text = "去添加模型",
+                    onClick = onOpenModels,
+                    icon = Icons.Rounded.AddCircle,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ClawTonalButton(
+                    text = "去设备能力与权限",
+                    onClick = onOpenSettings,
+                    icon = Icons.Rounded.VerifiedUser,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun StepCard(index: Int, title: String, body: String) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
+private fun StepCard(
+    index: String,
+    icon: ImageVector,
+    title: String,
+    body: String,
+    gradient: List<Color>
+) {
+    ClawCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(26.dp),
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(gradient)),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
+                Text(
+                    index,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        "$index",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     body,
                     style = MaterialTheme.typography.bodySmall,

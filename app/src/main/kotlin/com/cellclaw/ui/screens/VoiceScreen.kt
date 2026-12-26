@@ -10,38 +10,32 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.cellclaw.ui.components.CellClawSwitch
+import com.cellclaw.ui.components.*
+import com.cellclaw.ui.theme.ClawAccents
 import com.cellclaw.ui.theme.StatusConnected
 import com.cellclaw.ui.theme.StatusPending
 import com.cellclaw.ui.viewmodel.SettingsViewModel
@@ -49,12 +43,10 @@ import com.cellclaw.wakeword.WakeWordService
 import java.util.Locale
 
 /**
- * 唤醒词与语音：
- * - 语音输入（含麦克风权限状态与授权引导）
- * - 自动朗读（TTS 语速、音调、试听）
- * - 唤醒词（固定为 CellClaw，诚实说明依赖与耗电）
+ * 唤醒词与语音 · Bloom 版
+ * 三段大圆角卡片：语音输入（含麦克风权限状态）/ 自动朗读（TTS 语速、音调、试听）/ 唤醒词。
+ * 行为与旧版一致：权限请求、WakeWordService 启停、TTS 准备与试听。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceScreen(
     onBack: () -> Unit,
@@ -117,186 +109,312 @@ fun VoiceScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("唤醒词与语音") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                }
-            )
-        }
-    ) { padding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        ClawAuroraBackdrop(modifier = Modifier.fillMaxWidth().height(380.dp).align(Alignment.TopCenter))
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .statusBarsPadding()
         ) {
-            // ── 语音输入 ────────────────────────────────────────────
-            VoiceCard {
-                VoiceSwitchRow(
-                    label = "语音输入",
-                    subtitle = "在聊天输入栏用语音提问",
-                    checked = voiceEnabled,
-                    onCheckedChange = { enabled ->
-                        viewModel.setVoiceEnabled(enabled)
-                        if (enabled && !micGranted) requestMic()
-                    }
-                )
-                MicPermissionNotice(
-                    granted = micGranted,
-                    deniedOnce = permissionDeniedOnce,
-                    onRequest = requestMic
-                )
-            }
+            ClawTopBar(title = "唤醒词与语音", subtitle = "语音输入 · 朗读 · 唤醒", onBack = onBack)
 
-            // ── 自动朗读（TTS）──────────────────────────────────────
-            VoiceCard {
-                VoiceSwitchRow(
-                    label = "自动朗读回复",
-                    subtitle = "收到回复后用系统朗读引擎读出来",
-                    checked = autoSpeakResponses,
-                    onCheckedChange = { viewModel.setAutoSpeakResponses(it) }
-                )
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // ── Hero ────────────────────────────────────────────────
+                ClawHeroCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    gradient = ClawAccents.gradientDawn,
+                    shape = RoundedCornerShape(32.dp),
+                    contentPadding = PaddingValues(20.dp)
                 ) {
-                    if (!ttsReady) {
-                        Text(
-                            "正在准备系统朗读引擎；若一直不可用，请检查系统是否安装了文字转语音引擎。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusPending
-                        )
-                    }
-                    Text(
-                        "语速  ${formatTtsValue(ttsSpeechRate)}x",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Slider(
-                        value = ttsSpeechRate,
-                        onValueChange = { viewModel.setTtsSpeechRate(it) },
-                        valueRange = 0.5f..2.0f
-                    )
-                    Text(
-                        "音调  ${formatTtsValue(ttsPitch)}",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Slider(
-                        value = ttsPitch,
-                        onValueChange = { viewModel.setTtsPitch(it) },
-                        valueRange = 0.5f..2.0f
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { viewModel.previewSpeech() },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) { Text("试听当前音色") }
-                        if (isSpeaking) {
-                            TextButton(
-                                onClick = { viewModel.stopSpeech() },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.height(36.dp)
-                            ) { Text("停止") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.White.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "动口不动手",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "语音提问、自动朗读回复，说一声「CellClaw」即可唤醒。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
                         }
                     }
                 }
-            }
 
-            // ── 唤醒词 ──────────────────────────────────────────────
-            VoiceCard {
-                VoiceSwitchRow(
-                    label = "唤醒词",
-                    subtitle = "固定唤醒词：CellClaw（英文，暂不支持自定义）",
-                    checked = wakeWordEnabled,
-                    onCheckedChange = { enabled ->
-                        viewModel.setWakeWordEnabled(enabled)
-                        if (!enabled) {
-                            runCatching {
-                                context.startService(
-                                    Intent(context, WakeWordService::class.java).apply {
-                                        action = WakeWordService.ACTION_STOP
-                                    }
+                // ── 语音输入 ────────────────────────────────────────────
+                ClawSectionHeader(title = "语音输入", subtitle = "在聊天输入栏用语音提问")
+                ClawCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    ClawToggleRow(
+                        icon = Icons.Rounded.Mic,
+                        title = "语音输入",
+                        subtitle = "在聊天输入栏用语音提问",
+                        checked = voiceEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setVoiceEnabled(enabled)
+                            if (enabled && !micGranted) requestMic()
+                        },
+                        showDivider = false
+                    )
+                    MicPermissionNotice(
+                        granted = micGranted,
+                        deniedOnce = permissionDeniedOnce,
+                        onRequest = requestMic
+                    )
+                }
+
+                // ── 自动朗读（TTS）──────────────────────────────────────
+                ClawSectionHeader(title = "自动朗读", subtitle = "收到回复后用系统朗读引擎读出来")
+                ClawCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    ClawToggleRow(
+                        icon = Icons.Rounded.VolumeUp,
+                        title = "自动朗读回复",
+                        subtitle = "收到回复后用系统朗读引擎读出来",
+                        checked = autoSpeakResponses,
+                        onCheckedChange = { viewModel.setAutoSpeakResponses(it) },
+                        showDivider = false
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 4.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (!ttsReady) {
+                            ClawTonalBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp),
+                                containerColor = StatusPending.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    "正在准备系统朗读引擎；若一直不可用，请检查系统是否安装了文字转语音引擎。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusPending
                                 )
                             }
-                        } else if (!micGranted) {
-                            requestMic()
+                        }
+
+                        SliderLabel(
+                            icon = Icons.Rounded.Speed,
+                            label = "语速",
+                            value = "${formatTtsValue(ttsSpeechRate)}x"
+                        )
+                        Slider(
+                            value = ttsSpeechRate,
+                            onValueChange = { viewModel.setTtsSpeechRate(it) },
+                            valueRange = 0.5f..2.0f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        SliderLabel(
+                            icon = Icons.Rounded.MusicNote,
+                            label = "音调",
+                            value = formatTtsValue(ttsPitch)
+                        )
+                        Slider(
+                            value = ttsPitch,
+                            onValueChange = { viewModel.setTtsPitch(it) },
+                            valueRange = 0.5f..2.0f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ClawTonalButton(
+                                text = "试听当前音色",
+                                onClick = { viewModel.previewSpeech() },
+                                icon = Icons.Rounded.PlayArrow,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSpeaking) {
+                                ClawTonalButton(
+                                    text = "停止",
+                                    onClick = { viewModel.stopSpeech() },
+                                    icon = Icons.Rounded.Stop,
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
                         }
                     }
-                )
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                }
+
+                // ── 唤醒词 ──────────────────────────────────────────────
+                ClawSectionHeader(title = "唤醒词", subtitle = "固定唤醒词：CellClaw")
+                ClawCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(28.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
-                    Text(
-                        "需要麦克风权限；开启后会持续监听，可能增加耗电。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    ClawToggleRow(
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        title = "唤醒词",
+                        subtitle = "固定唤醒词：CellClaw（英文，暂不支持自定义）",
+                        checked = wakeWordEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setWakeWordEnabled(enabled)
+                            if (!enabled) {
+                                runCatching {
+                                    context.startService(
+                                        Intent(context, WakeWordService::class.java).apply {
+                                            action = WakeWordService.ACTION_STOP
+                                        }
+                                    )
+                                }
+                            } else if (!micGranted) {
+                                requestMic()
+                            }
+                        },
+                        showDivider = false
                     )
-                    Text(
-                        "唤醒词检测独立于「语音输入」开关，关闭语音输入也能使用。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "测试方法：对着手机说「CellClaw」，识别成功会震动并点亮屏幕。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (wakeWordEnabled && !micGranted) {
-                        Text(
-                            "麦克风未授权，唤醒词不会生效。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 4.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WakeInfoLine(
+                            icon = Icons.Rounded.MicNone,
+                            text = "需要麦克风权限；开启后会持续监听，可能增加耗电。"
                         )
+                        WakeInfoLine(
+                            icon = Icons.Rounded.Tune,
+                            text = "唤醒词检测独立于「语音输入」开关，关闭语音输入也能使用。"
+                        )
+                        WakeInfoLine(
+                            icon = Icons.Rounded.Vibration,
+                            text = "测试方法：对着手机说「CellClaw」，识别成功会震动并点亮屏幕。"
+                        )
+                        if (wakeWordEnabled && !micGranted) {
+                            ClawTonalBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "麦克风未授权，唤醒词不会生效。",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
 }
 
 @Composable
-private fun VoiceCard(content: @Composable () -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column { content() }
+private fun SliderLabel(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        ClawTag(
+            text = value,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        )
     }
 }
 
 @Composable
-private fun VoiceSwitchRow(
-    label: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+private fun WakeInfoLine(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(15.dp)
+        )
         Spacer(Modifier.width(8.dp))
-        CellClawSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -310,43 +428,46 @@ private fun MicPermissionNotice(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                .padding(start = 18.dp, end = 18.dp, bottom = 10.dp, top = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(StatusConnected)
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 "麦克风已授权",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = StatusConnected
             )
         }
     } else {
-        Column(
+        ClawTonalBox(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 12.dp)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 12.dp, top = 2.dp),
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(18.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Text(
                 if (deniedOnce) "麦克风未授权，语音功能无法使用。请到系统设置允许麦克风权限。"
                 else "麦克风未授权，语音功能无法使用。",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = MaterialTheme.colorScheme.onErrorContainer
             )
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
+            Spacer(Modifier.height(8.dp))
+            ClawTonalButton(
+                text = if (deniedOnce) "去系统设置授权" else "授权麦克风",
                 onClick = onRequest,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Text(if (deniedOnce) "去系统设置授权" else "授权麦克风")
-            }
+                icon = Icons.Rounded.Mic,
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            )
         }
     }
 }

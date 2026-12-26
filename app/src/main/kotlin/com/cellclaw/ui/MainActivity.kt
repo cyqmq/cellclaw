@@ -1,6 +1,7 @@
 package com.cellclaw.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
@@ -11,7 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,12 +24,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,9 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
@@ -49,8 +58,12 @@ import com.cellclaw.BuildConfig
 import com.cellclaw.provider.ProviderManager
 import com.cellclaw.service.CellClawService
 import com.cellclaw.service.overlay.OverlayService
+import com.cellclaw.ui.components.ClawDialog
+import com.cellclaw.ui.components.ClawIconBadge
+import com.cellclaw.ui.components.ClawTonalBox
 import com.cellclaw.ui.screens.*
 import com.cellclaw.ui.theme.CellClawTheme
+import com.cellclaw.ui.theme.StatusConnected
 import com.cellclaw.ui.theme.ThemeModeHolder
 import com.cellclaw.update.UpdateManager
 import com.cellclaw.update.UpdateState
@@ -74,6 +87,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ThemeModeHolder.init(this)
         ThemeModeHolder.update(appConfig.themeMode)
         handleUpdateIntent(intent)
 
@@ -96,13 +110,28 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by ThemeModeHolder.mode.collectAsState()
-            CellClawTheme(themeMode = themeMode) {
+            val accentId by ThemeModeHolder.accent.collectAsState()
+            val darkTheme = when (themeMode) {
+                "light" -> false
+                "dark" -> true
+                else -> isSystemInDarkTheme()
+            }
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val window = (view.context as Activity).window
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !darkTheme
+                    controller.isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            CellClawTheme(themeMode = themeMode, accentId = accentId) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val navController = rememberNavController()
-                    val startDest = if (appConfig.isSetupComplete) "chat" else "setup"
+                    val startDest = if (appConfig.isSetupComplete) "home" else "setup"
 
                     NavHost(navController = navController, startDestination = startDest) {
                         composable("setup") {
@@ -116,10 +145,27 @@ class MainActivity : ComponentActivity() {
                                 onComplete = {
                                     appConfig.isSetupComplete = true
                                     startService()
-                                    navController.navigate("chat") {
+                                    navController.navigate("home") {
                                         popUpTo("setup") { inclusive = true }
                                     }
                                 }
+                            )
+                        }
+                        composable("home") {
+                            HomeShell(
+                                versionName = BuildConfig.VERSION_NAME,
+                                initialMessage = pendingMessage,
+                                onOpenFullSettings = { navController.navigate("settings") },
+                                onOpenHistory = { navController.navigate("history") },
+                                onOpenSkills = { navController.navigate("skills") },
+                                onOpenApprovals = { navController.navigate("approvals") },
+                                onOpenToolApprovals = { navController.navigate("settings_approvals") },
+                                onOpenModels = { navController.navigate("model_settings") },
+                                onOpenAbout = { navController.navigate("about") },
+                                onOpenProfile = { navController.navigate("profile") },
+                                onOpenVoice = { navController.navigate("voice") },
+                                onOpenDataSettings = { navController.navigate("data_settings") },
+                                onOpenQuickStart = { navController.navigate("quickstart") }
                             )
                         }
                         composable("chat") {
@@ -281,93 +327,107 @@ class MainActivity : ComponentActivity() {
                 if (dialogKey != null && dismissedUpdateKey != dialogKey) {
                     when (val s = updateState) {
                         is UpdateState.Available -> {
-                            AlertDialog(
+                            ClawDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
-                                title = { Text("发现新版本 v${s.info.version}") },
+                                icon = Icons.Rounded.SystemUpdate,
+                                title = "发现新版本 v${s.info.version}",
+                                confirmLabel = "更新",
+                                onConfirm = {
+                                    dismissedUpdateKey = dialogKey
+                                    updateManager.startDownload(s.info)
+                                },
+                                dismissLabel = "忽略",
+                                onDismiss = {
+                                    dismissedUpdateKey = dialogKey
+                                    updateManager.ignoreUpdate(s.info)
+                                },
                                 text = {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        s.info.publishedAt?.takeIf { it.isNotBlank() }?.let { date ->
-                                            Text(
-                                                "发布时间：${formatReleaseDate(date)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        changelogLines(s.info.body)?.let { lines ->
-                                            Text(
-                                                "更新内容",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                lines.forEach { line ->
-                                                    Text("•  $line", style = MaterialTheme.typography.bodySmall)
-                                                }
-                                            }
-                                        }
-                                        UpdateApkCard(
-                                            fileName = s.info.assetName ?: "CellClaw-v${s.info.version}.apk",
-                                            size = s.info.assetSize
+                                    s.info.publishedAt?.takeIf { it.isNotBlank() }?.let { date ->
+                                        Text(
+                                            "发布时间：${formatReleaseDate(date)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                },
-                                confirmButton = {
-                                    TextButton(onClick = {
-                                        dismissedUpdateKey = dialogKey
-                                        updateManager.startDownload(s.info)
-                                    }) { Text("更新") }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = {
-                                        dismissedUpdateKey = dialogKey
-                                        updateManager.ignoreUpdate(s.info)
-                                    }) { Text("忽略") }
+                                    changelogLines(s.info.body)?.let { lines ->
+                                        Text(
+                                            "更新内容",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            lines.forEach { line ->
+                                                Text(
+                                                    "•  $line",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    UpdateApkCard(
+                                        fileName = s.info.assetName ?: "CellClaw-v${s.info.version}.apk",
+                                        size = s.info.assetSize
+                                    )
                                 }
                             )
                         }
                         is UpdateState.Downloading -> {
-                            AlertDialog(
+                            ClawDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
-                                title = { Text("正在后台下载 v${s.info.version}") },
-                                text = { Text("系统下载服务会在后台继续下载，通知栏可查看进度；下载并校验完成后会提示你选择安装。") },
-                                confirmButton = {
-                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("隐藏") }
+                                icon = Icons.Rounded.CloudDownload,
+                                title = "正在后台下载 v${s.info.version}",
+                                confirmLabel = "隐藏",
+                                onConfirm = { dismissedUpdateKey = dialogKey },
+                                text = {
+                                    Text(
+                                        "系统下载服务会在后台继续下载，通知栏可查看进度；下载并校验完成后会提示你选择安装。",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                 }
                             )
                         }
                         is UpdateState.Ready -> {
-                            AlertDialog(
+                            ClawDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
-                                title = { Text("新版本 v${s.info.version} 已下载") },
-                                text = { Text("已校验安装包签名。点击「立即安装」会调起系统安装器完成更新。") },
-                                confirmButton = {
-                                    TextButton(onClick = {
-                                        dismissedUpdateKey = dialogKey
-                                        updateManager.installReady()
-                                    }) { Text("立即安装") }
+                                icon = Icons.Rounded.CheckCircle,
+                                iconTint = StatusConnected,
+                                title = "新版本 v${s.info.version} 已下载",
+                                confirmLabel = "立即安装",
+                                onConfirm = {
+                                    dismissedUpdateKey = dialogKey
+                                    updateManager.installReady()
                                 },
-                                dismissButton = {
-                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("稍后") }
+                                dismissLabel = "稍后",
+                                onDismiss = { dismissedUpdateKey = dialogKey },
+                                text = {
+                                    Text(
+                                        "已校验安装包签名。点击「立即安装」会调起系统安装器完成更新。",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                 }
                             )
                         }
                         is UpdateState.Failed -> {
-                            AlertDialog(
+                            ClawDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
-                                title = { Text("更新失败") },
-                                text = { Text(s.message) },
-                                confirmButton = {
-                                    TextButton(onClick = {
-                                        dismissedUpdateKey = dialogKey
-                                        if (s.info?.apkUrl != null) {
-                                            updateManager.startDownload(s.info)
-                                        } else {
-                                            updateManager.manualCheck()
-                                        }
-                                    }) { Text(if (s.info?.apkUrl != null) "重试" else "重新检查") }
+                                icon = Icons.Rounded.ErrorOutline,
+                                iconTint = MaterialTheme.colorScheme.error,
+                                title = "更新失败",
+                                confirmLabel = if (s.info?.apkUrl != null) "重试" else "重新检查",
+                                onConfirm = {
+                                    dismissedUpdateKey = dialogKey
+                                    if (s.info?.apkUrl != null) {
+                                        updateManager.startDownload(s.info)
+                                    } else {
+                                        updateManager.manualCheck()
+                                    }
                                 },
-                                dismissButton = {
-                                    TextButton(onClick = { dismissedUpdateKey = dialogKey }) { Text("关闭") }
+                                dismissLabel = "关闭",
+                                onDismiss = { dismissedUpdateKey = dialogKey },
+                                text = {
+                                    Text(s.message, style = MaterialTheme.typography.bodyMedium)
                                 }
                             )
                         }
@@ -376,18 +436,22 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (showInstallPermission) {
-                    AlertDialog(
+                    ClawDialog(
                         onDismissRequest = { updateManager.dismissInstallPermissionPrompt() },
-                        title = { Text("需要允许安装未知应用") },
-                        text = { Text("系统要求为 CellClaw 开启「安装未知应用」才能安装更新。授权后返回会自动继续安装。") },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                updateManager.dismissInstallPermissionPrompt()
-                                updateManager.installReady()
-                            }) { Text("去授权") }
+                        icon = Icons.Rounded.Security,
+                        title = "需要允许安装未知应用",
+                        confirmLabel = "去授权",
+                        onConfirm = {
+                            updateManager.dismissInstallPermissionPrompt()
+                            updateManager.installReady()
                         },
-                        dismissButton = {
-                            TextButton(onClick = { updateManager.dismissInstallPermissionPrompt() }) { Text("稍后") }
+                        dismissLabel = "稍后",
+                        onDismiss = { updateManager.dismissInstallPermissionPrompt() },
+                        text = {
+                            Text(
+                                "系统要求为 CellClaw 开启「安装未知应用」才能安装更新。授权后返回会自动继续安装。",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     )
                 }
@@ -447,29 +511,36 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** 更新弹窗里的 APK 下载卡片：文件名 + 大小。 */
+/** 更新弹窗里的 APK 下载卡片：图标 + 文件名 + 大小。 */
 @Composable
 private fun UpdateApkCard(fileName: String, size: Long) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+    ClawTonalBox(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(20.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ClawIconBadge(
+                icon = Icons.Rounded.CloudDownload,
+                tint = MaterialTheme.colorScheme.primary,
+                container = MaterialTheme.colorScheme.primaryContainer,
+                size = 36.dp,
+                iconSize = 18.dp
+            )
+            Spacer(Modifier.width(10.dp))
             Text(
                 fileName,
                 style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.width(8.dp))
             val sizeText = formatFileSize(size)
             if (sizeText.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
                 Text(
                     sizeText,
                     style = MaterialTheme.typography.labelSmall,

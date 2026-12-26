@@ -1,44 +1,48 @@
 package com.cellclaw.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.model.ModelCompatibility
 import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ProviderPreset
 import com.cellclaw.model.ProviderPresets
-import com.cellclaw.ui.components.CellClawSwitch
+import com.cellclaw.ui.components.*
 import com.cellclaw.ui.viewmodel.ModelViewModel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
 /**
- * 三级页：添加模型。
- * 流程：服务商预设（自动填接口格式与 API 地址）→ API Token → 模型 ID（可拉取列表）
- * → 备注名 → 高级配置（默认折叠：接口格式/API 地址/请求预览/长度/能力/请求头）
- * → 底部主按钮「测试并保存」；测试失败可「仅保存」或修正后重试。
+ * 添加模型 · Bloom 版
+ * 服务商预设面板 → API Token → 模型 ID（可拉取列表）→ 备注名 → 折叠的高级配置
+ * → 底部「测试并保存」；失败时可「仅保存（待验证）」或修正后重试。逻辑与旧版一致。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddModelScreen(
     onBack: () -> Unit,
@@ -187,254 +191,365 @@ fun AddModelScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("添加模型") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                }
-            )
-        }
-    ) { padding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        ClawAuroraBackdrop(modifier = Modifier.fillMaxWidth().height(380.dp).align(Alignment.TopCenter))
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .statusBarsPadding()
         ) {
-            // 1. 服务商预设
-            ExposedDropdownMenuBox(
-                expanded = presetExpanded,
-                onExpandedChange = { presetExpanded = it }
+            ClawTopBar(title = "添加模型", subtitle = "连接 AI 服务商", onBack = onBack)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
-                    value = preset.displayName,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("服务商") },
-                    supportingText = { Text("选好后会按预设自动填好接口格式与 API 地址") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(presetExpanded) },
-                    modifier = Modifier.fillMaxWidth().menuAnchor()
+                // ── 1. 服务商预设 ────────────────────────────────────────
+                ClawSectionHeader(
+                    title = "服务商",
+                    subtitle = "选好后会按预设自动填好接口格式与 API 地址",
+                    modifier = Modifier.padding(top = 2.dp)
                 )
-                ExposedDropdownMenu(
-                    expanded = presetExpanded,
-                    onDismissRequest = { presetExpanded = false }
-                ) {
-                    ProviderPresets.all.forEach { p ->
-                        DropdownMenuItem(
-                            text = { Text(p.displayName) },
-                            onClick = {
-                                selectPreset(p)
-                                presetExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            // 2. API Token
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                label = { Text("API Token *") },
-                placeholder = { Text(keyPlaceholder(preset.type)) },
-                supportingText = { Text("必填 · 仅保存在本机，使用 Android Keystore 加密") },
-                trailingIcon = {
-                    IconButton(onClick = { showKey = !showKey }) {
-                        Icon(
-                            if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            "切换"
-                        )
-                    }
-                },
-                visualTransformation = if (showKey) VisualTransformation.None
-                else PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            // 3. 模型
-            OutlinedTextField(
-                value = modelId,
-                onValueChange = {
-                    modelId = it
-                    testError = null
-                    allowOnlySave = false
-                },
-                label = { Text("模型 ID *") },
-                placeholder = { Text(modelExample(preset.type)) },
-                isError = mismatchReason != null,
-                supportingText = {
-                    Text(
-                        mismatchReason
-                            ?: "必填 · 不确定时点下方「拉取模型列表」自动获取"
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            if (mismatchReason != null && suggestedPreset != null) {
-                OutlinedButton(
-                    onClick = { switchToSuggestedPreset(suggestedPreset) },
+                Surface(
+                    onClick = { presetExpanded = true },
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("改用「${suggestedPreset.displayName}」并重新填写 Token")
-                }
-            }
-            OutlinedButton(
-                onClick = {
-                    if (baseUrl.isBlank()) { fetchError = "请先填写 API 地址"; return@OutlinedButton }
-                    if (apiKey.isBlank()) { fetchError = "请先填写 API Token"; return@OutlinedButton }
-                    fetching = true
-                    fetchError = null
-                    scope.launch {
-                        val result = viewModel.fetchModels(baseUrl, apiKey, apiFormat)
-                        fetching = false
-                        result.fold(
-                            onSuccess = { list ->
-                                if (list.isEmpty()) {
-                                    fetchError = "未拉取到模型，请检查 API 地址与 Token，或手动填写模型 ID"
-                                } else {
-                                    fetchedModels = list
-                                    showModelPicker = true
-                                }
-                            },
-                            onFailure = { e ->
-                                fetchError = e.message ?: "拉取失败"
-                            }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ModelAvatar(
+                            providerType = preset.type,
+                            fallbackText = preset.displayName,
+                            size = 44.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                preset.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${apiFormatLabel(apiFormat)} · ${baseUrl.ifBlank { "未填写 API 地址" }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ClawTag(
+                            text = "更换",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            icon = Icons.Rounded.ExpandMore
                         )
                     }
-                },
-                enabled = !fetching,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (fetching) "拉取中..." else "从服务商拉取模型列表")
-            }
-            if (fetchError != null) {
-                Text(
-                    fetchError!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                }
+
+                // ── 2. API Token ─────────────────────────────────────────
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("API Token *") },
+                    placeholder = { Text(keyPlaceholder(preset.type)) },
+                    supportingText = { Text("必填 · 仅保存在本机，使用 Android Keystore 加密") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showKey) "隐藏 Token" else "显示 Token"
+                            )
+                        }
+                    },
+                    visualTransformation = if (showKey) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = addModelFieldColors()
                 )
-            }
 
-            // 4. 备注名
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                label = { Text("备注名（选填）") },
-                placeholder = { Text("如：主力模型、便宜快速") },
-                supportingText = { Text("仅用于本机区分模型，不发送给服务商") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+                // ── 3. 模型 ID ───────────────────────────────────────────
+                OutlinedTextField(
+                    value = modelId,
+                    onValueChange = {
+                        modelId = it
+                        testError = null
+                        allowOnlySave = false
+                    },
+                    label = { Text("模型 ID *") },
+                    placeholder = { Text(modelExample(preset.type)) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    isError = mismatchReason != null,
+                    supportingText = {
+                        Text(
+                            mismatchReason
+                                ?: "必填 · 不确定时点下方「拉取模型列表」自动获取"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = addModelFieldColors()
+                )
+                if (mismatchReason != null && suggestedPreset != null) {
+                    ClawTonalButton(
+                        text = "改用「${suggestedPreset.displayName}」并重新填写 Token",
+                        onClick = { switchToSuggestedPreset(suggestedPreset) },
+                        icon = Icons.Rounded.SwapHoriz,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ClawTonalButton(
+                    text = if (fetching) "拉取中..." else "从服务商拉取模型列表",
+                    onClick = {
+                        if (baseUrl.isBlank()) { fetchError = "请先填写 API 地址"; return@ClawTonalButton }
+                        if (apiKey.isBlank()) { fetchError = "请先填写 API Token"; return@ClawTonalButton }
+                        fetching = true
+                        fetchError = null
+                        scope.launch {
+                            val result = viewModel.fetchModels(baseUrl, apiKey, apiFormat)
+                            fetching = false
+                            result.fold(
+                                onSuccess = { list ->
+                                    if (list.isEmpty()) {
+                                        fetchError = "未拉取到模型，请检查 API 地址与 Token，或手动填写模型 ID"
+                                    } else {
+                                        fetchedModels = list
+                                        showModelPicker = true
+                                    }
+                                },
+                                onFailure = { e ->
+                                    fetchError = e.message ?: "拉取失败"
+                                }
+                            )
+                        }
+                    },
+                    enabled = !fetching,
+                    icon = if (!fetching) Icons.Rounded.CloudDownload else null,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                fetchError?.let { error ->
+                    ClawTonalBox(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
 
-            // 5. 高级配置（默认折叠）
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column {
+                // ── 4. 备注名 ────────────────────────────────────────────
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("备注名（选填）") },
+                    placeholder = { Text("如：主力模型、便宜快速") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Label, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    supportingText = { Text("仅用于本机区分模型，不发送给服务商") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = addModelFieldColors()
+                )
+
+                // ── 5. 高级配置（默认折叠）───────────────────────────────
+                ClawCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(26.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { advancedExpanded = !advancedExpanded }
-                            .padding(16.dp),
+                            .clawPressable(onClick = { advancedExpanded = !advancedExpanded })
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        ClawIconBadge(
+                            icon = Icons.Rounded.Tune,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                            size = 40.dp,
+                            iconSize = 20.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("高级配置", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "高级配置",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             Text(
                                 "${apiFormatLabel(apiFormat)} · ${baseUrl.ifBlank { "未填写 API 地址" }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Icon(
-                            if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (advancedExpanded) "收起" else "展开"
-                        )
-                    }
-                    if (advancedExpanded) {
-                        HorizontalDivider()
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
                         ) {
-                            // 接口格式
-                            Text("接口格式", style = MaterialTheme.typography.labelLarge)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FormatChip("openai", apiFormat) { apiFormat = "openai" }
-                                FormatChip("anthropic", apiFormat) { apiFormat = "anthropic" }
-                                FormatChip("gemini", apiFormat) { apiFormat = "gemini" }
-                            }
-
-                            OutlinedTextField(
-                                value = baseUrl,
-                                onValueChange = { baseUrl = it },
-                                label = { Text("API 地址") },
-                                placeholder = { Text("https://api.example.com/v1") },
-                                supportingText = { Text("需包含 /v1 等版本前缀；以服务商文档为准") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
+                            Icon(
+                                if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (advancedExpanded) "收起" else "展开",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
-
-                            Text("实际请求预览", style = MaterialTheme.typography.labelLarge)
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = MaterialTheme.shapes.small
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = advancedExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                // 接口格式
                                 Text(
-                                    if (baseUrl.isBlank()) "填写 API 地址后显示完整 URL"
-                                    else "POST $requestUrl",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (baseUrl.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp)
+                                    "接口格式",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                            }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (format in listOf("openai", "anthropic", "gemini")) {
+                                        ClawPill(
+                                            text = apiFormatLabel(format),
+                                            selected = apiFormat == format,
+                                            onClick = { apiFormat = format },
+                                            modifier = Modifier.weight(1f),
+                                            fillWidth = true
+                                        )
+                                    }
+                                }
 
-                            OutlinedTextField(
-                                value = contextLength,
-                                onValueChange = { contextLength = it.filter { c -> c.isDigit() } },
-                                label = { Text("上下文长度（tokens）") },
-                                placeholder = { Text("自动") },
-                                supportingText = { Text("留空使用默认；拉取模型后自动填充，或参考服务商文档填写") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
-                            )
+                                OutlinedTextField(
+                                    value = baseUrl,
+                                    onValueChange = { baseUrl = it },
+                                    label = { Text("API 地址") },
+                                    placeholder = { Text("https://api.example.com/v1") },
+                                    supportingText = { Text("需包含 /v1 等版本前缀；以服务商文档为准") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = addModelFieldColors()
+                                )
 
-                            OutlinedTextField(
-                                value = outputLength,
-                                onValueChange = { outputLength = it.filter { c -> c.isDigit() } },
-                                label = { Text("输出长度（tokens）") },
-                                placeholder = { Text("自动") },
-                                supportingText = { Text("留空使用默认；参考服务商文档填写单次回复上限") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
-                            )
+                                Text(
+                                    "实际请求预览",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                ClawTonalBox(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        if (baseUrl.isBlank()) "填写 API 地址后显示完整 URL"
+                                        else "POST $requestUrl",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (baseUrl.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
 
-                            // 能力开关：纵向两行，标签+说明+开关
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                OutlinedTextField(
+                                    value = contextLength,
+                                    onValueChange = { contextLength = it.filter { c -> c.isDigit() } },
+                                    label = { Text("上下文长度（tokens）") },
+                                    placeholder = { Text("自动") },
+                                    supportingText = { Text("留空使用默认；拉取模型后自动填充，或参考服务商文档填写") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = addModelFieldColors()
+                                )
+
+                                OutlinedTextField(
+                                    value = outputLength,
+                                    onValueChange = { outputLength = it.filter { c -> c.isDigit() } },
+                                    label = { Text("输出长度（tokens）") },
+                                    placeholder = { Text("自动") },
+                                    supportingText = { Text("留空使用默认；参考服务商文档填写单次回复上限") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = addModelFieldColors()
+                                )
+
+                                // 能力开关
+                                ClawTonalBox(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(12.dp)
+                                ) {
                                     CapabilitySwitchRow(
                                         title = "支持思考",
                                         description = "模型支持推理链（如 deepseek-reasoner、o 系列）",
                                         checked = supportsThinking,
                                         onCheckedChange = { supportsThinking = it }
                                     )
-                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
                                     CapabilitySwitchRow(
                                         title = "支持视觉",
                                         description = "模型可以识别图片内容",
@@ -442,104 +557,206 @@ fun AddModelScreen(
                                         onCheckedChange = { supportsVision = it }
                                     )
                                 }
-                            }
 
-                            OutlinedTextField(
-                                value = customHeaders,
-                                onValueChange = { raw ->
-                                    customHeaders = raw
-                                    headersError = validateHeaders(raw)
-                                },
-                                label = { Text("自定义请求头（JSON，选填）") },
-                                placeholder = { Text("{\"X-Custom\": \"value\"}") },
-                                isError = headersError != null,
-                                supportingText = {
-                                    Text(
-                                        headersError
-                                            ?: "标准 JSON 对象，键和值都用英文双引号；留空表示不添加"
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                minLines = 2
+                                OutlinedTextField(
+                                    value = customHeaders,
+                                    onValueChange = { raw ->
+                                        customHeaders = raw
+                                        headersError = validateHeaders(raw)
+                                    },
+                                    label = { Text("自定义请求头（JSON，选填）") },
+                                    placeholder = { Text("{\"X-Custom\": \"value\"}") },
+                                    isError = headersError != null,
+                                    supportingText = {
+                                        Text(
+                                            headersError
+                                                ?: "标准 JSON 对象，键和值都用英文双引号；留空表示不添加"
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 2,
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = addModelFieldColors()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ── 错误提示 ─────────────────────────────────────────────
+                testError?.let { error ->
+                    ClawTonalBox(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                // ── 底部主按钮：测试并保存 / 仅保存 ──────────────────────
+                if (allowOnlySave) {
+                    ClawOutlinedButton(
+                        text = "仅保存（待验证）",
+                        onClick = { doSave(tested = false) },
+                        icon = Icons.Rounded.Save,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ClawPrimaryButton(
+                    text = when {
+                        testing -> "测试中..."
+                        allowOnlySave -> "修正后重试"
+                        else -> "测试并保存"
+                    },
+                    onClick = { doTestAndSave() },
+                    enabled = !testing,
+                    icon = if (!testing) Icons.Rounded.NetworkCheck else null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (testing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+
+    // 服务商选择面板
+    if (presetExpanded) {
+        ClawSheet(
+            onDismissRequest = { presetExpanded = false },
+            scrollable = true
+        ) {
+            ClawSheetTitle(
+                title = "选择服务商",
+                subtitle = "会按预设自动填好接口格式与 API 地址"
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (p in ProviderPresets.all) {
+                    val isSelected = p.type == preset.type
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                else Color.Transparent
+                            )
+                            .clawPressable(onClick = {
+                                selectPreset(p)
+                                presetExpanded = false
+                            })
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ModelAvatar(
+                            providerType = p.type,
+                            fallbackText = p.displayName,
+                            size = 38.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                p.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${apiFormatLabel(p.apiFormat)} · ${p.baseUrl}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSelected) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = "已选择",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                 }
             }
-
-            if (testError != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Text(
-                        testError!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    )
-                }
-            }
-
-            // 底部主按钮：测试并保存 / 仅保存
-            if (allowOnlySave) {
-                OutlinedButton(
-                    onClick = { doSave(tested = false) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                ) {
-                    Text("仅保存（待验证）", style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            Button(
-                onClick = { doTestAndSave() },
-                enabled = !testing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Text(
-                    when {
-                        testing -> "测试中..."
-                        allowOnlySave -> "修正后重试"
-                        else -> "测试并保存"
-                    },
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-            Spacer(Modifier.height(8.dp))
         }
     }
 
     // 拉取模型列表的底部弹层
     if (showModelPicker) {
-        ModalBottomSheet(onDismissRequest = { showModelPicker = false }) {
-            Text(
-                "选择模型",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        ClawSheet(onDismissRequest = { showModelPicker = false }) {
+            ClawSheetTitle(
+                title = "选择模型",
+                subtitle = "已从服务商拉取 ${fetchedModels.size} 个模型"
             )
-            LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
+            LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                 items(fetchedModels) { m ->
+                    val selected = m == modelId
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                else Color.Transparent
+                            )
+                            .clawPressable(onClick = {
                                 modelId = m
                                 showModelPicker = false
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            })
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(m, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        if (m == modelId) {
+                        Icon(
+                            Icons.Rounded.SmartToy,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            m,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selected) {
                             Icon(
-                                Icons.Default.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = "已选择",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -548,6 +765,15 @@ fun AddModelScreen(
         }
     }
 }
+
+@Composable
+private fun addModelFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+    cursorColor = MaterialTheme.colorScheme.primary
+)
 
 @Composable
 private fun CapabilitySwitchRow(
@@ -559,11 +785,15 @@ private fun CapabilitySwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .clawPressable(onClick = { onCheckedChange(!checked) }),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Text(
                 description,
                 style = MaterialTheme.typography.bodySmall,
@@ -573,15 +803,6 @@ private fun CapabilitySwitchRow(
         Spacer(Modifier.width(12.dp))
         CellClawSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-@Composable
-private fun FormatChip(value: String, selected: String, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected == value,
-        onClick = onClick,
-        label = { Text(apiFormatLabel(value)) }
-    )
 }
 
 private fun apiFormatLabel(format: String): String = when (format) {

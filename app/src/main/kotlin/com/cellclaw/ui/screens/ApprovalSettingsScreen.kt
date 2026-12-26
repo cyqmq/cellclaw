@@ -1,24 +1,30 @@
 package com.cellclaw.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cellclaw.agent.AutonomyPolicy
@@ -28,11 +34,14 @@ import com.cellclaw.agent.ToolCatalog
 import com.cellclaw.agent.ToolCategory
 import com.cellclaw.agent.ToolMeta
 import com.cellclaw.agent.ToolRisk
+import com.cellclaw.ui.components.*
+import com.cellclaw.ui.theme.ClawAccents
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 
 /**
- * 二级页：高级权限与工具审批。
- * 权限模式（切换前确认+自动备份微调）+ 按类别分组的中文工具清单（搜索/风险筛选/批量/风险标识）。
+ * 高级权限与工具审批 · Bloom 版
+ * 权限模式大卡 → 微调备份 / 恢复 → 搜索与风险筛选 → 折叠分类分组与批量菜单 → 单个工具策略三档胶囊。
+ * 保留全部策略读写与切换前备份确认逻辑。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,305 +76,573 @@ fun ApprovalSettingsScreen(
     }
     val searching = query.isNotBlank() || riskFilter != null
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("高级权限与工具审批") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        LazyColumn(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        ClawAuroraBackdrop(modifier = Modifier.fillMaxWidth().height(380.dp).align(Alignment.TopCenter))
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .statusBarsPadding()
         ) {
-            // ---- 权限模式 ----
-            item {
-                Text("权限模式", style = MaterialTheme.typography.titleMedium)
-            }
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        for (profile in PermissionProfile.entries) {
-                            val isActive = permissionProfile == profile
-                            Row(
+            ClawTopBar(
+                title = "权限与工具审批",
+                subtitle = if (customizedCount > 0) "已微调 $customizedCount 项" else "权限模式 · 工具策略",
+                onBack = onBack
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 30.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // ── 当前模式 Hero ────────────────────────────────────────
+                item(key = "hero") {
+                    ClawHeroCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        gradient = when (permissionProfile) {
+                            PermissionProfile.FULL_AUTO -> ClawAccents.gradientDawn
+                            PermissionProfile.BALANCED -> ClawAccents.gradientHero
+                            PermissionProfile.CAUTIOUS -> ClawAccents.gradientLagoon
+                        },
+                        shape = RoundedCornerShape(30.dp),
+                        contentPadding = PaddingValues(20.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !isActive) {
-                                        if (customizedCount > 0) {
-                                            pendingProfile = profile
-                                        } else {
-                                            viewModel.setPermissionProfile(profile)
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color.White.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        profile.displayName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                    Text(
-                                        profile.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                RadioButton(
-                                    selected = isActive,
-                                    onClick = {
-                                        if (!isActive) {
-                                            if (customizedCount > 0) pendingProfile = profile
-                                            else viewModel.setPermissionProfile(profile)
-                                        }
-                                    }
+                                Icon(
+                                    Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(27.dp)
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // 上次微调备份
-            snapshot?.let { snap ->
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                "已备份上次的微调（${snap.count} 项）",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                "来自「${snap.profile.displayName}」模式，可随时恢复",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                TextButton(onClick = { viewModel.restoreSnapshot() }) { Text("恢复微调") }
-                                TextButton(onClick = { viewModel.discardSnapshot() }) { Text("丢弃") }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---- 工具审批策略 ----
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("工具审批策略", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "当前基于「${permissionProfile.displayName}」模式 · " +
-                                if (customizedCount > 0) "已手动调整 $customizedCount 项"
-                                else "未做手动调整",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (customizedCount > 0) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (customizedCount > 0) {
-                        TextButton(onClick = { showResetConfirm = true }) { Text("恢复默认") }
-                    }
-                }
-            }
-            item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    placeholder = { Text("搜索工具，如 短信、文件、script.exec") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = riskFilter == null,
-                        onClick = { riskFilter = null },
-                        label = { Text("全部") }
-                    )
-                    for (risk in listOf(ToolRisk.HIGH, ToolRisk.MEDIUM, ToolRisk.LOW)) {
-                        FilterChip(
-                            selected = riskFilter == risk,
-                            onClick = { riskFilter = if (riskFilter == risk) null else risk },
-                            label = { Text(risk.label) }
-                        )
-                    }
-                }
-            }
-
-            if (filtered.isEmpty()) {
-                item {
-                    Text(
-                        "没有匹配的工具",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    )
-                }
-            }
-
-            // 分组
-            for (category in ToolCategory.entries) {
-                val group = filtered.filter { it.category == category }
-                if (group.isEmpty()) continue
-                val isExpanded = searching || category in expandedGroups
-                val modifiedInGroup = group.count { meta ->
-                    policies[meta.name] != baseline[meta.name]
-                }
-
-                item(key = "header_${category.name}") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    expandedGroups = if (category in expandedGroups)
-                                        expandedGroups - category else expandedGroups + category
-                                }
-                                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    category.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    "当前权限模式",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.84f)
                                 )
-                                val high = group.count { it.risk == ToolRisk.HIGH }
                                 Text(
-                                    buildString {
-                                        append("${group.size} 项")
-                                        if (high > 0) append(" · 高危 $high")
-                                        if (modifiedInGroup > 0) append(" · 已调整 $modifiedInGroup")
-                                    },
+                                    permissionProfile.displayName,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color.White
+                                )
+                                Text(
+                                    permissionProfile.description,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = Color.White.copy(alpha = 0.9f)
                                 )
                             }
-                            Box {
-                                IconButton(onClick = {
-                                    menuFor = if (menuFor == category) null else category
-                                }) {
-                                    Icon(Icons.Default.MoreVert, "本组批量设置")
-                                }
-                                DropdownMenu(
-                                    expanded = menuFor == category,
-                                    onDismissRequest = { menuFor = null }
-                                ) {
-                                    for (p in ToolApprovalPolicy.entries) {
-                                        DropdownMenuItem(
-                                            text = { Text("本组全部设为「${policyLabel(p)}」") },
-                                            onClick = {
-                                                viewModel.bulkSetPolicy(group.map { it.name }, p)
-                                                menuFor = null
-                                            }
-                                        )
-                                    }
+                        }
+                    }
+                }
+
+                // ── 权限模式选择 ─────────────────────────────────────────
+                item(key = "mode_header") {
+                    ClawSectionHeader(
+                        title = "权限模式",
+                        subtitle = "选择整体自主程度，可再逐个工具微调"
+                    )
+                }
+                items(PermissionProfile.entries, key = { "profile_${it.name}" }) { profile ->
+                    val isActive = permissionProfile == profile
+                    ProfileModeCard(
+                        profile = profile,
+                        active = isActive,
+                        onClick = {
+                            if (!isActive) {
+                                if (customizedCount > 0) pendingProfile = profile
+                                else viewModel.setPermissionProfile(profile)
+                            }
+                        }
+                    )
+                }
+
+                // ── 上次微调备份 ─────────────────────────────────────────
+                snapshot?.let { snap ->
+                    item(key = "snapshot") {
+                        ClawCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(26.dp),
+                            contentPadding = PaddingValues(16.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ClawIconBadge(
+                                    icon = Icons.Rounded.History,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    container = MaterialTheme.colorScheme.secondaryContainer,
+                                    size = 42.dp,
+                                    iconSize = 21.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "已备份上次的微调（${snap.count} 项）",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        "来自「${snap.profile.displayName}」模式，可随时恢复",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                    )
                                 }
                             }
-                            Icon(
-                                if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = if (isExpanded) "收起" else "展开"
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ClawTonalButton(
+                                    text = "丢弃",
+                                    onClick = { viewModel.discardSnapshot() },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ClawPrimaryButton(
+                                    text = "恢复微调",
+                                    onClick = { viewModel.restoreSnapshot() },
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ── 工具审批策略标题 ─────────────────────────────────────
+                item(key = "policy_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, start = 6.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "工具审批策略",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                "基于「${permissionProfile.displayName}」 · " +
+                                    if (customizedCount > 0) "已手动调整 $customizedCount 项"
+                                    else "未做手动调整",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (customizedCount > 0) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (customizedCount > 0) {
+                            ClawTonalButton(
+                                text = "恢复默认",
+                                onClick = { showResetConfirm = true },
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }
                 }
 
-                if (isExpanded) {
-                    items(group, key = { it.name }) { meta ->
-                        val policy = policies[meta.name] ?: ToolApprovalPolicy.ASK
-                        val modified = policies[meta.name] != baseline[meta.name]
-                        ToolPolicyRow(
-                            meta = meta,
-                            policy = policy,
-                            modified = modified,
-                            onSelect = { viewModel.setPolicy(meta.name, it) }
+                // ── 搜索 + 风险筛选 ──────────────────────────────────────
+                item(key = "search") {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
+                                }
+                            }
+                        } else null,
+                        placeholder = { Text("搜索工具，如 短信、文件、script.exec") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item(key = "risk_filter") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ClawPill(
+                            text = "全部",
+                            selected = riskFilter == null,
+                            onClick = { riskFilter = null }
                         )
+                        for (risk in listOf(ToolRisk.HIGH, ToolRisk.MEDIUM, ToolRisk.LOW)) {
+                            ClawPill(
+                                text = risk.label,
+                                selected = riskFilter == risk,
+                                onClick = { riskFilter = if (riskFilter == risk) null else risk }
+                            )
+                        }
+                    }
+                }
+
+                if (filtered.isEmpty()) {
+                    item(key = "empty_filter") {
+                        ClawEmptyState(
+                            icon = Icons.Rounded.SearchOff,
+                            title = "没有匹配的工具",
+                            message = "换个关键词，或清除风险筛选再试试。",
+                            actionLabel = "清除筛选",
+                            onAction = {
+                                query = ""
+                                riskFilter = null
+                            }
+                        )
+                    }
+                }
+
+                // ── 工具分类分组 ─────────────────────────────────────────
+                for (category in ToolCategory.entries) {
+                    val group = filtered.filter { it.category == category }
+                    if (group.isEmpty()) continue
+                    val isExpanded = searching || category in expandedGroups
+                    val modifiedInGroup = group.count { meta -> policies[meta.name] != baseline[meta.name] }
+                    val high = group.count { it.risk == ToolRisk.HIGH }
+
+                    item(key = "header_${category.name}") {
+                        CategoryHeader(
+                            title = category.displayName,
+                            summary = buildString {
+                                append("${group.size} 项")
+                                if (high > 0) append(" · 高危 $high")
+                                if (modifiedInGroup > 0) append(" · 已调整 $modifiedInGroup")
+                            },
+                            expanded = isExpanded,
+                            menuExpanded = menuFor == category,
+                            onToggle = {
+                                expandedGroups = if (category in expandedGroups) {
+                                    expandedGroups - category
+                                } else {
+                                    expandedGroups + category
+                                }
+                            },
+                            onMenuClick = {
+                                menuFor = if (menuFor == category) null else category
+                            },
+                            onDismissMenu = { menuFor = null },
+                            onBulkPolicy = { p ->
+                                viewModel.bulkSetPolicy(group.map { it.name }, p)
+                                menuFor = null
+                            }
+                        )
+                    }
+
+                    if (isExpanded) {
+                        items(group, key = { it.name }) { meta ->
+                            val policy = policies[meta.name] ?: ToolApprovalPolicy.ASK
+                            val modified = policies[meta.name] != baseline[meta.name]
+                            ToolPolicyRow(
+                                meta = meta,
+                                policy = policy,
+                                modified = modified,
+                                onSelect = { viewModel.setPolicy(meta.name, it) }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // 切换权限模式确认
+    // ── 切换权限模式确认（备份 / 直接切换 / 取消）──────────────────────
     pendingProfile?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingProfile = null },
-            title = { Text("切换权限模式？") },
-            text = {
-                Text(
-                    "当前有 $customizedCount 项手动调整。切换到「${target.displayName}」会重置这些调整；" +
-                        "可以先把它们备份下来，之后一键恢复。"
+            shape = RoundedCornerShape(32.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                ClawIconBadge(
+                    icon = Icons.Rounded.SwapHoriz,
+                    tint = MaterialTheme.colorScheme.primary,
+                    container = MaterialTheme.colorScheme.primaryContainer,
+                    size = 52.dp,
+                    iconSize = 26.dp
                 )
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setPermissionProfile(target, backupCurrent = true)
-                    pendingProfile = null
-                }) { Text("备份并切换") }
+            title = {
+                Text(
+                    "切换权限模式？",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { pendingProfile = null }) { Text("取消") }
-                    TextButton(onClick = {
-                        viewModel.setPermissionProfile(target, backupCurrent = false)
-                        pendingProfile = null
-                    }) { Text("直接切换") }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "当前有 $customizedCount 项手动调整。切换到「${target.displayName}」会重置这些调整；" +
+                            "可以先把它们备份下来，之后一键恢复。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        target.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ClawPrimaryButton(
+                        text = "备份并切换",
+                        onClick = {
+                            viewModel.setPermissionProfile(target, backupCurrent = true)
+                            pendingProfile = null
+                        },
+                        icon = Icons.Rounded.Backup,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ClawTonalButton(
+                        text = "直接切换",
+                        onClick = {
+                            viewModel.setPermissionProfile(target, backupCurrent = false)
+                            pendingProfile = null
+                        },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ClawTextButton(
+                        text = "取消",
+                        onClick = { pendingProfile = null },
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         )
     }
 
-    // 恢复默认确认
+    // ── 恢复默认确认 ─────────────────────────────────────────────────
     if (showResetConfirm) {
-        AlertDialog(
+        ClawDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("恢复默认策略？") },
-            text = { Text("将丢弃 $customizedCount 项手动调整，恢复为「${permissionProfile.displayName}」模式的默认值。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.resetPolicies()
-                    showResetConfirm = false
-                }) { Text("恢复默认") }
+            icon = Icons.Rounded.RestartAlt,
+            iconTint = MaterialTheme.colorScheme.tertiary,
+            title = "恢复默认策略？",
+            confirmLabel = "恢复默认",
+            onConfirm = {
+                viewModel.resetPolicies()
+                showResetConfirm = false
             },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+            dismissLabel = "取消",
+            text = {
+                Text(
+                    "将丢弃 $customizedCount 项手动调整，恢复为「${permissionProfile.displayName}」模式的默认值。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         )
     }
 }
 
-/** 每个权限模式下各工具的默认策略，供界面标记"已手动调整" */
+@Composable
+private fun ProfileModeCard(
+    profile: PermissionProfile,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val (icon, tint, container) = when (profile) {
+        PermissionProfile.FULL_AUTO -> Triple(
+            Icons.Rounded.Bolt,
+            MaterialTheme.colorScheme.tertiary,
+            MaterialTheme.colorScheme.tertiaryContainer
+        )
+        PermissionProfile.BALANCED -> Triple(
+            Icons.Rounded.Balance,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.primaryContainer
+        )
+        PermissionProfile.CAUTIOUS -> Triple(
+            Icons.Rounded.Lock,
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.secondaryContainer
+        )
+    }
+    Surface(
+        onClick = onClick,
+        enabled = !active,
+        shape = RoundedCornerShape(26.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (active) 2.dp else 1.dp,
+            color = if (active) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ClawIconBadge(icon = icon, tint = tint, container = container, size = 44.dp, iconSize = 22.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    profile.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    profile.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = "当前模式",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryHeader(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    menuExpanded: Boolean,
+    onToggle: () -> Unit,
+    onMenuClick: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onBulkPolicy: (ToolApprovalPolicy) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clawPressable(onClick = onToggle)
+                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Box {
+                IconButton(onClick = onMenuClick) {
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = "本组批量设置",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = onDismissMenu,
+                    shape = RoundedCornerShape(22.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    for (p in ToolApprovalPolicy.entries) {
+                        DropdownMenuItem(
+                            text = { Text("本组全部设为「${policyLabel(p)}」", style = MaterialTheme.typography.titleSmall) },
+                            leadingIcon = {
+                                Icon(
+                                    policyIcon(p),
+                                    contentDescription = null,
+                                    tint = policyContainerColor(p)
+                                )
+                            },
+                            onClick = { onBulkPolicy(p) }
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "收起" else "展开",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ToolPolicyRow(
     meta: ToolMeta,
@@ -374,103 +651,157 @@ private fun ToolPolicyRow(
     onSelect: (ToolApprovalPolicy) -> Unit
 ) {
     val container = when (meta.risk) {
-        ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f)
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.30f)
+        ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.32f)
+        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.26f)
         ToolRisk.LOW -> MaterialTheme.colorScheme.surfaceContainerLow
     }
-    val borderColor = when (meta.risk) {
-        ToolRisk.HIGH -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.outlineVariant
-        ToolRisk.LOW -> MaterialTheme.colorScheme.outlineVariant
+    val border = when (meta.risk) {
+        ToolRisk.HIGH -> MaterialTheme.colorScheme.error.copy(alpha = 0.36f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     }
-    Surface(
-        color = container,
-        shape = MaterialTheme.shapes.small,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth()
+    val accentTint = when (meta.risk) {
+        ToolRisk.HIGH -> MaterialTheme.colorScheme.error
+        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiary
+        ToolRisk.LOW -> MaterialTheme.colorScheme.secondary
+    }
+    val accentContainer = when (meta.risk) {
+        ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer
+        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer
+        ToolRisk.LOW -> MaterialTheme.colorScheme.secondaryContainer
+    }
+
+    ClawCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp),
+        containerColor = container,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, border),
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    meta.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (modified) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            "已调整",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ClawIconBadge(
+                icon = if (meta.risk == ToolRisk.HIGH) Icons.Rounded.WarningAmber else Icons.Rounded.Build,
+                tint = accentTint,
+                container = accentContainer,
+                size = 36.dp,
+                iconSize = 18.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        meta.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (modified) {
+                        Spacer(Modifier.width(6.dp))
+                        ClawTag(
+                            text = "已调整",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
                 }
-                RiskBadge(meta.risk)
+                Text(
+                    meta.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(
-                meta.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Spacer(Modifier.width(8.dp))
+            ClawTag(
+                text = meta.risk.label,
+                containerColor = accentContainer,
+                contentColor = accentTint
             )
-            Text(
-                meta.name,
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.outline
-            )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                ToolApprovalPolicy.entries.forEachIndexed { index, p ->
-                    val activeContainer = when (p) {
-                        ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.primaryContainer
-                        ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.tertiaryContainer
-                        ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.errorContainer
-                    }
-                    val activeContent = when (p) {
-                        ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.onPrimaryContainer
-                        ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.onTertiaryContainer
-                        ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.onErrorContainer
-                    }
-                    SegmentedButton(
-                        selected = policy == p,
-                        onClick = { onSelect(p) },
-                        shape = SegmentedButtonDefaults.itemShape(index, ToolApprovalPolicy.entries.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = activeContainer,
-                            activeContentColor = activeContent
-                        ),
-                        icon = {},
-                        label = { Text(policyLabel(p), style = MaterialTheme.typography.labelMedium) }
-                    )
-                }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            meta.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            for (p in ToolApprovalPolicy.entries) {
+                PolicyChip(
+                    policy = p,
+                    selected = policy == p,
+                    onClick = { onSelect(p) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun RiskBadge(risk: ToolRisk) {
-    val (bg, fg) = when (risk) {
-        ToolRisk.HIGH -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.error
-        ToolRisk.MEDIUM -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        ToolRisk.LOW -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+private fun PolicyChip(
+    policy: ToolApprovalPolicy,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeContainer = when (policy) {
+        ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.primary
+        ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.tertiary
+        ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.error
     }
-    Surface(color = bg, shape = RoundedCornerShape(50)) {
-        Text(
-            risk.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-        )
+    val activeContent = when (policy) {
+        ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.onPrimary
+        ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.onTertiary
+        ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.onError
     }
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) activeContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
+        border = BorderStroke(
+            1.dp,
+            if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        ),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(policyIcon(policy), contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                policyLabel(policy),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private fun policyIcon(policy: ToolApprovalPolicy) = when (policy) {
+    ToolApprovalPolicy.AUTO -> Icons.Rounded.Bolt
+    ToolApprovalPolicy.ASK -> Icons.Rounded.HelpOutline
+    ToolApprovalPolicy.DENY -> Icons.Rounded.Block
+}
+
+@Composable
+private fun policyContainerColor(policy: ToolApprovalPolicy) = when (policy) {
+    ToolApprovalPolicy.AUTO -> MaterialTheme.colorScheme.primary
+    ToolApprovalPolicy.ASK -> MaterialTheme.colorScheme.tertiary
+    ToolApprovalPolicy.DENY -> MaterialTheme.colorScheme.error
 }
 
 private fun policyLabel(policy: ToolApprovalPolicy): String = when (policy) {

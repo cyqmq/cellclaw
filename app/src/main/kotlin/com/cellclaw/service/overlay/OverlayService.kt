@@ -177,6 +177,11 @@ class OverlayService : Service() {
         when (intent?.action) {
             ACTION_SHOW_PANEL -> showPanel()
             ACTION_COLLAPSE -> hidePanel()
+            ACTION_STOP -> {
+                runCatching { appConfig.overlayEnabled = false }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
             ACTION_REFRESH_APPEARANCE -> {
                 applyAppearance()
                 repositionBubbleFromConfig()
@@ -262,21 +267,21 @@ class OverlayService : Service() {
     }
 
     private fun stateColor(state: AgentState): Int = when (state) {
-        AgentState.IDLE -> Color.parseColor("#6366F1")
-        AgentState.THINKING -> Color.parseColor("#3B82F6")
-        AgentState.EXECUTING_TOOLS -> Color.parseColor("#8B5CF6")
-        AgentState.WAITING_APPROVAL -> Color.parseColor("#F59E0B")
-        AgentState.PAUSED -> Color.parseColor("#94A3B8")
+        AgentState.IDLE -> Color.parseColor("#3B7F91")
+        AgentState.THINKING -> Color.parseColor("#5FA8BF")
+        AgentState.EXECUTING_TOOLS -> Color.parseColor("#9C8FD6")
+        AgentState.WAITING_APPROVAL -> Color.parseColor("#E6B566")
+        AgentState.PAUSED -> Color.parseColor("#8C9CA8")
         AgentState.ERROR -> Color.parseColor("#EF4444")
     }
 
     private fun statusColor(state: AgentState): Int = when (state) {
-        AgentState.IDLE -> Color.parseColor("#A5B4FC")
-        AgentState.THINKING -> Color.parseColor("#93C5FD")
-        AgentState.EXECUTING_TOOLS -> Color.parseColor("#C4B5FD")
-        AgentState.WAITING_APPROVAL -> Color.parseColor("#FCD34D")
-        AgentState.PAUSED -> Color.parseColor("#CBD5E1")
-        AgentState.ERROR -> Color.parseColor("#FCA5A5")
+        AgentState.IDLE -> Color.parseColor("#A9DCE8")
+        AgentState.THINKING -> Color.parseColor("#9CCFE0")
+        AgentState.EXECUTING_TOOLS -> Color.parseColor("#C7BBF0")
+        AgentState.WAITING_APPROVAL -> Color.parseColor("#F1D39A")
+        AgentState.PAUSED -> Color.parseColor("#C2D0D8")
+        AgentState.ERROR -> Color.parseColor("#F5B0B0")
     }
 
     private fun removeViewSafely(view: View?) {
@@ -392,7 +397,7 @@ class OverlayService : Service() {
             maxLines = 5
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = roundedBg(PANEL_COLOR, 14f, 0.96f, Color.parseColor("#596366F1"), 1f)
+            background = roundedBg(PANEL_COLOR, 14f, 0.96f, Color.parseColor("#593B7F91"), 1f)
             elevation = dp(10).toFloat()
             setOnClickListener {
                 hideResultCard()
@@ -466,7 +471,7 @@ class OverlayService : Service() {
         }
         val brandMark = ImageView(this).apply {
             setImageResource(R.drawable.ic_notification)
-            setColorFilter(Color.parseColor("#C7D2FE"))
+            setColorFilter(Color.parseColor("#B9DDE6"))
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
             contentDescription = "CellClaw"
         }
@@ -486,7 +491,7 @@ class OverlayService : Service() {
         }
         statusView = TextView(this).apply {
             text = "空闲 · 随时可问"
-            setTextColor(Color.parseColor("#A5B4FC"))
+            setTextColor(Color.parseColor("#A9DCE8"))
             textSize = 10.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -530,7 +535,7 @@ class OverlayService : Service() {
 
         emptyHint = TextView(this).apply {
             text = "直接输入问题，或点下面的技能开始。"
-            setTextColor(Color.parseColor("#A5B4FC"))
+            setTextColor(Color.parseColor("#A9DCE8"))
             textSize = 12.5f
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(12), dp(4), dp(6))
@@ -541,7 +546,7 @@ class OverlayService : Service() {
         approvalBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            background = roundedBg(Color.parseColor("#3B1D24"), 12f, 0.95f, Color.parseColor("#EF4444"), 1f)
+            background = roundedBg(Color.parseColor("#3A2026"), 12f, 0.95f, Color.parseColor("#EF4444"), 1f)
             setPadding(dp(10), dp(8), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -554,17 +559,17 @@ class OverlayService : Service() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         approvalDesc = TextView(this).apply {
-            setTextColor(Color.parseColor("#FCA5A5"))
+            setTextColor(Color.parseColor("#F5B0B0"))
             textSize = 11.5f
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, dp(8))
         }
         val approvalButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val denyBtn = pillButton("拒绝", Color.parseColor("#374151"), Color.WHITE) {
+        val denyBtn = pillButton("拒绝", Color.parseColor("#2A3640"), Color.WHITE) {
             currentApprovalId?.let { approvalQueue.respond(it, ApprovalResult.DENIED) }
         }
-        val allowBtn = pillButton("允许", Color.parseColor("#DC2626"), Color.WHITE) {
+        val allowBtn = pillButton("允许", Color.parseColor("#D64A50"), Color.WHITE) {
             currentApprovalId?.let { approvalQueue.respond(it, ApprovalResult.APPROVED) }
         }
         approvalButtons.addView(denyBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
@@ -578,7 +583,7 @@ class OverlayService : Service() {
         confirmBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            background = roundedBg(Color.parseColor("#3B1D24"), 12f, 0.95f, Color.parseColor("#EF4444"), 1f)
+            background = roundedBg(Color.parseColor("#3A2026"), 12f, 0.95f, Color.parseColor("#EF4444"), 1f)
             setPadding(dp(10), dp(8), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -591,17 +596,17 @@ class OverlayService : Service() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         confirmMsg = TextView(this).apply {
-            setTextColor(Color.parseColor("#FCA5A5"))
+            setTextColor(Color.parseColor("#F5B0B0"))
             textSize = 11.5f
             maxLines = 6
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, dp(8))
         }
         val confirmButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cancelBtn = pillButton("取消", Color.parseColor("#374151"), Color.WHITE) {
+        val cancelBtn = pillButton("取消", Color.parseColor("#2A3640"), Color.WHITE) {
             hideConfirm()
         }
-        confirmBtn = pillButton("继续", Color.parseColor("#DC2626"), Color.WHITE) {
+        confirmBtn = pillButton("继续", Color.parseColor("#D64A50"), Color.WHITE) {
             val action = pendingConfirmAction
             hideConfirm()
             action?.invoke()
@@ -649,8 +654,8 @@ class OverlayService : Service() {
             textSize = 11f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setTextColor(Color.parseColor("#E0E7FF"))
-            background = roundedBg(Color.parseColor("#312E81"), 50f, 0.95f, Color.parseColor("#6366F1"), 1f)
+            setTextColor(Color.parseColor("#DCECF2"))
+            background = roundedBg(Color.parseColor("#1E3B45"), 50f, 0.95f, Color.parseColor("#3B7F91"), 1f)
             setPadding(dp(9), dp(4), dp(9), dp(4))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(6)
@@ -677,10 +682,10 @@ class OverlayService : Service() {
         }
         askInput = EditText(this).apply {
             hint = "输入消息…"
-            setHintTextColor(Color.parseColor("#8B93A7"))
+            setHintTextColor(Color.parseColor("#8494A0"))
             setTextColor(Color.WHITE)
             textSize = 14f
-            background = roundedBg(Color.parseColor("#2A2A3E"), 22f, 1f, Color.parseColor("#4B5563"), 1f)
+            background = roundedBg(Color.parseColor("#1C262E"), 22f, 1f, Color.parseColor("#3C4C58"), 1f)
             setPadding(dp(13), dp(9), dp(13), dp(9))
             minHeight = dp(44)
             isSingleLine = true
@@ -705,7 +710,7 @@ class OverlayService : Service() {
         }
         inputRow.addView(askInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        micBtn = pillButton("语音", Color.parseColor("#2A2A3E"), Color.parseColor("#E0E7FF")) {
+        micBtn = pillButton("语音", Color.parseColor("#1C262E"), Color.parseColor("#DCECF2")) {
             toggleVoice()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -713,12 +718,12 @@ class OverlayService : Service() {
                 dp(44)
             ).apply { marginStart = dp(6) }
             gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#2A2A3E"), 22f, 0.95f, Color.parseColor("#4B5563"), 1f)
+            background = roundedBg(Color.parseColor("#1C262E"), 22f, 0.95f, Color.parseColor("#3C4C58"), 1f)
             contentDescription = "语音输入"
         }
         inputRow.addView(micBtn)
 
-        sendBtn = pillButton("发送", Color.parseColor("#6366F1"), Color.WHITE) {
+        sendBtn = pillButton("发送", Color.parseColor("#3B7F91"), Color.WHITE) {
             onSendButtonClick()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -853,7 +858,7 @@ class OverlayService : Service() {
             this.text = text
             textSize = 16f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#C7D2FE"))
+            setTextColor(Color.parseColor("#B9DDE6"))
             includeFontPadding = false
             contentDescription = description
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
@@ -882,8 +887,8 @@ class OverlayService : Service() {
             this.text = text
             textSize = 11.5f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#C7D2FE"))
-            background = roundedBg(Color.parseColor("#2A2A3E"), 50f, 0.95f, Color.parseColor("#3F4661"), 1f)
+            setTextColor(Color.parseColor("#B9DDE6"))
+            background = roundedBg(Color.parseColor("#1C262E"), 50f, 0.95f, Color.parseColor("#3F4661"), 1f)
             setPadding(dp(10), dp(5), dp(10), dp(5))
             contentDescription = description
             isClickable = true
@@ -1041,7 +1046,7 @@ class OverlayService : Service() {
             "user" -> {
                 tv.setTextColor(Color.WHITE)
                 tv.textSize = 12.5f
-                tv.background = roundedBg(Color.parseColor("#4F46E5"), 14f, 0.96f)
+                tv.background = roundedBg(Color.parseColor("#356F80"), 14f, 0.96f)
                 tv.setPadding(dp(10), dp(7), dp(10), dp(7))
                 tv.maxWidth = bubbleMaxWidth
                 row.addView(tv)
@@ -1049,23 +1054,23 @@ class OverlayService : Service() {
             "assistant" -> {
                 val mark = ImageView(this).apply {
                     setImageResource(R.drawable.ic_notification)
-                    setColorFilter(Color.parseColor("#A5B4FC"))
+                    setColorFilter(Color.parseColor("#A9DCE8"))
                     layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply {
                         topMargin = dp(3)
                         marginEnd = dp(5)
                     }
                     contentDescription = "CellClaw"
                 }
-                tv.setTextColor(Color.parseColor("#E5E7EB"))
+                tv.setTextColor(Color.parseColor("#E4EAEE"))
                 tv.textSize = 12.5f
-                tv.background = roundedBg(Color.parseColor("#23283A"), 14f, 0.96f, Color.parseColor("#3A4160"), 0.8f)
+                tv.background = roundedBg(Color.parseColor("#1A242C"), 14f, 0.96f, Color.parseColor("#2E3F4A"), 0.8f)
                 tv.setPadding(dp(10), dp(7), dp(10), dp(7))
                 tv.maxWidth = bubbleMaxWidth
                 row.addView(mark)
                 row.addView(tv)
             }
             else -> {
-                tv.setTextColor(Color.parseColor("#94A3B8"))
+                tv.setTextColor(Color.parseColor("#8C9CA8"))
                 tv.textSize = 11f
                 tv.setPadding(dp(4), dp(2), dp(4), dp(2))
                 row.addView(tv)
@@ -1160,7 +1165,7 @@ class OverlayService : Service() {
             val hint = TextView(this).apply {
                 text = "还没有启用的技能，可在 App 的「技能」里开启或新建"
                 textSize = 11.5f
-                setTextColor(Color.parseColor("#8B93A7"))
+                setTextColor(Color.parseColor("#8494A0"))
                 setPadding(dp(2), dp(4), dp(2), dp(4))
             }
             row.addView(hint)
@@ -1178,12 +1183,12 @@ class OverlayService : Service() {
                 textSize = 11.5f
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                setTextColor(if (high) Color.parseColor("#FDE68A") else Color.parseColor("#E0E7FF"))
+                setTextColor(if (high) Color.parseColor("#F4D9A6") else Color.parseColor("#DCECF2"))
                 background = roundedBg(
-                    if (high) Color.parseColor("#2B2418") else Color.parseColor("#24283B"),
+                    if (high) Color.parseColor("#2E2718") else Color.parseColor("#1B2630"),
                     50f,
                     0.95f,
-                    if (high) Color.parseColor("#B45309") else Color.parseColor("#3F4661"),
+                    if (high) Color.parseColor("#8F5A1C") else Color.parseColor("#3F4661"),
                     1f
                 )
                 setPadding(dp(10), dp(5), dp(10), dp(5))
@@ -1242,7 +1247,7 @@ class OverlayService : Service() {
         if (running) {
             btn.text = "停止"
             btn.setTextColor(Color.WHITE)
-            btn.background = roundedBg(Color.parseColor("#7F1D1D"), 22f, 0.96f, Color.parseColor("#EF4444"), 1f)
+            btn.background = roundedBg(Color.parseColor("#6E2329"), 22f, 0.96f, Color.parseColor("#EF4444"), 1f)
             btn.isEnabled = true
             btn.contentDescription = "停止当前回复"
             return
@@ -1251,12 +1256,12 @@ class OverlayService : Service() {
         btn.text = "发送"
         if (hasPayload) {
             btn.setTextColor(Color.WHITE)
-            btn.background = roundedBg(Color.parseColor("#6366F1"), 22f, 0.96f)
+            btn.background = roundedBg(Color.parseColor("#3B7F91"), 22f, 0.96f)
             btn.isEnabled = true
             btn.contentDescription = "发送"
         } else {
-            btn.setTextColor(Color.parseColor("#6B7280"))
-            btn.background = roundedBg(Color.parseColor("#242838"), 22f, 0.95f, Color.parseColor("#363B4F"), 1f)
+            btn.setTextColor(Color.parseColor("#6F808B"))
+            btn.background = roundedBg(Color.parseColor("#1B242C"), 22f, 0.95f, Color.parseColor("#2C3B45"), 1f)
             btn.isEnabled = false
             btn.contentDescription = "发送（尚未输入内容）"
         }
@@ -1416,13 +1421,13 @@ class OverlayService : Service() {
         if (ctx != null) {
             chip?.text = "已附：${ctx.appLabel.take(10)} 屏幕文字 ×"
             chip?.visibility = View.VISIBLE
-            btn?.background = roundedBg(Color.parseColor("#312E81"), 50f, 0.95f, Color.parseColor("#6366F1"), 1f)
-            btn?.setTextColor(Color.parseColor("#E0E7FF"))
+            btn?.background = roundedBg(Color.parseColor("#1E3B45"), 50f, 0.95f, Color.parseColor("#3B7F91"), 1f)
+            btn?.setTextColor(Color.parseColor("#DCECF2"))
             btn?.contentDescription = "已读取屏幕，点击重新读取"
         } else {
             chip?.visibility = View.GONE
-            btn?.background = roundedBg(Color.parseColor("#2A2A3E"), 50f, 0.95f, Color.parseColor("#3F4661"), 1f)
-            btn?.setTextColor(Color.parseColor("#C7D2FE"))
+            btn?.background = roundedBg(Color.parseColor("#1C262E"), 50f, 0.95f, Color.parseColor("#3F4661"), 1f)
+            btn?.setTextColor(Color.parseColor("#B9DDE6"))
             btn?.contentDescription = "识屏：读取当前屏幕文字作为资料"
         }
     }
@@ -1530,12 +1535,12 @@ class OverlayService : Service() {
             voiceManager.isListening.collect { listening ->
                 micBtn?.text = if (listening) "停止" else "语音"
                 micBtn?.setTextColor(
-                    if (listening) Color.parseColor("#FCA5A5") else Color.parseColor("#E0E7FF")
+                    if (listening) Color.parseColor("#F5B0B0") else Color.parseColor("#DCECF2")
                 )
                 micBtn?.background = if (listening) {
-                    roundedBg(Color.parseColor("#3B1D24"), 22f, 0.95f, Color.parseColor("#EF4444"), 1f)
+                    roundedBg(Color.parseColor("#3A2026"), 22f, 0.95f, Color.parseColor("#EF4444"), 1f)
                 } else {
-                    roundedBg(Color.parseColor("#2A2A3E"), 22f, 0.95f, Color.parseColor("#4B5563"), 1f)
+                    roundedBg(Color.parseColor("#1C262E"), 22f, 0.95f, Color.parseColor("#3C4C58"), 1f)
                 }
             }
         }
@@ -1615,18 +1620,32 @@ class OverlayService : Service() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val stopIntent = PendingIntent.getService(
+            this,
+            OVERLAY_NOTIFICATION_ID + 100,
+            Intent(this, OverlayService::class.java).apply {
+                action = ACTION_STOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         return NotificationCompat.Builder(this, CellClawApp.CHANNEL_SERVICE)
             .setContentTitle("CellClaw 悬浮球已开启")
             .setContentText("点悬浮球展开迷你工作台，拖动可移开")
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(android.graphics.Color.parseColor("#A9DCE8"))
+            .setColorized(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .addAction(0, "关闭悬浮球", stopIntent)
             .build()
     }
 
     companion object {
-        private const val PANEL_COLOR = 0xFF151827.toInt()
+        private const val PANEL_COLOR = 0xFF12181E.toInt()
         const val OVERLAY_NOTIFICATION_ID = 2
 
         /** 悬浮球服务是否真正在运行（供聊天页状态判断，避免只看配置开关） */
@@ -1635,6 +1654,7 @@ class OverlayService : Service() {
         const val ACTION_SHOW_PANEL = "com.cellclaw.overlay.SHOW_PANEL"
         const val ACTION_COLLAPSE = "com.cellclaw.overlay.COLLAPSE"
         const val ACTION_REFRESH_APPEARANCE = "com.cellclaw.overlay.REFRESH_APPEARANCE"
+        const val ACTION_STOP = "com.cellclaw.overlay.STOP"
 
         fun showPanel(context: Context) {
             runCatching {
