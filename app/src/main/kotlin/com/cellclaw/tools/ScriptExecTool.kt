@@ -2,6 +2,7 @@ package com.cellclaw.tools
 
 import android.content.Context
 import android.util.Log
+import com.cellclaw.security.FieldCipher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,7 +15,8 @@ import java.util.Locale
 import javax.inject.Inject
 
 class ScriptExecTool @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val fieldCipher: FieldCipher
 ) : Tool {
     override val name = "script.exec"
     override val description = "Execute a shell command on the device. Use with caution."
@@ -80,7 +82,7 @@ class ScriptExecTool @Inject constructor(
                 if (!detail.isNullOrBlank()) append(" | ${detail.replace("\n", " ").take(200)}")
                 append(" | cmd=$safeCommand\n")
             }
-            file.appendText(line)
+            file.appendText(fieldCipher.encrypt("audit", line) + "\n")
         }.onFailure { Log.w(TAG, "Audit log failed: ${it.message}") }
     }
 

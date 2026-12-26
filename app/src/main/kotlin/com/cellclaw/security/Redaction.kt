@@ -52,6 +52,8 @@ object Redaction {
         return result
     }
 
+    fun containsSensitive(text: String): Boolean = text.isNotEmpty() && redact(text) != text
+
     private fun redactCards(text: String): String = cardCandidate.replace(text) { match ->
         val digits = match.value.filter { it.isDigit() }
         if (digits.length in 13..19 && luhnValid(digits)) "[卡号已脱敏]" else match.value

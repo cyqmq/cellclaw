@@ -69,6 +69,20 @@ class ProviderManager @Inject constructor(
     /** 当前默认模型配置；没有多模型记录时返回 null（旧版单供应商模式） */
     fun activeModelConfig(): com.cellclaw.model.ModelConfig? = modelRepository.activeModel()
 
+    fun activeModelIsLocal(): Boolean =
+        modelRepository.activeModel()?.let { com.cellclaw.security.LocalEndpoint.isLocal(it.baseUrl) } ?: false
+
+    fun findLocalModel(): com.cellclaw.model.ModelConfig? =
+        modelRepository.models().firstOrNull { com.cellclaw.security.LocalEndpoint.isLocal(it.baseUrl) }
+
+    /** 强制端侧：返回已配置的本地模型 Provider；未配置时返回 null */
+    fun providerForLocal(): Provider? {
+        val local = findLocalModel() ?: return null
+        val provider = providerFor(local)
+        configureModel(provider, local)
+        return provider
+    }
+
     /** 按接口格式选择 Provider 实现 */
     private fun providerFor(model: com.cellclaw.model.ModelConfig): Provider = when (model.apiFormat) {
         "anthropic" -> anthropicProvider

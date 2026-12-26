@@ -75,6 +75,32 @@ fun DataSettingsScreen(
         }
     }
 
+    val knowledgeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    }.getOrNull()
+                }
+                if (bytes == null) {
+                    viewModel.notifyMessage("读取文件失败")
+                    return@launch
+                }
+                if (bytes.size > 300_000) {
+                    viewModel.notifyMessage("文件过大：本地资料目前仅支持约 300KB 以内的纯文本")
+                    return@launch
+                }
+                viewModel.importKnowledge(
+                    uri.lastPathSegment?.substringAfterLast('/') ?: "导入资料.txt",
+                    bytes.toString(Charsets.UTF_8)
+                )
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -129,7 +155,7 @@ fun DataSettingsScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "把模型配置与个人资料打包成 JSON 文件，换机或重装后一键恢复。",
+                            "把模型配置与个人资料打包成 JSON 文件，并在本机维护可引用的资料库；换机或重装后一键恢复配置。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -156,6 +182,29 @@ fun DataSettingsScreen(
                     )
                 }
 
+                ClawSectionHeader(
+                    title = "本地资料库",
+                    subtitle = "证据问答：检索本地文本并按编号引用",
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                ClawGroupCard {
+                    ClawSettingRow(
+                        icon = Icons.Rounded.LibraryBooks,
+                        title = "导入文本资料",
+                        subtitle = "支持 .txt / .md；片段加密存储，可用资料检索带 [编号] 引用",
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { knowledgeLauncher.launch("*/*") }
+                    )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.DeleteSweep,
+                        title = "清空本地资料",
+                        subtitle = "仅删除本地资料库，不影响聊天记录与长期记忆",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = { viewModel.clearKnowledge() },
+                        showDivider = false
+                    )
+                }
+
                 ClawTonalBox(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
@@ -172,7 +221,7 @@ fun DataSettingsScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "备份包含聊天模型配置（不含 API Key）、个人资料与主题。API Key 走系统 Keystore 加密，不会明文导出；恢复后需重新填写。",
+                            "备份包含聊天模型配置（不含 API Key）、个人资料与主题；不包含 API Key、长期记忆与本地资料库。API Key 走系统 Keystore 加密，不会明文导出；恢复后需重新填写。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
                         )
@@ -212,7 +261,14 @@ fun DataSettingsScreen(
                         label = "消息数",
                         value = "${stats.messageCount}",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        container = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        container = MaterialTheme.colorScheme.surfaceContainerHighest
+                    )
+                    StorageStatRow(
+                        icon = Icons.Rounded.LibraryBooks,
+                        label = "本地资料",
+                        value = "${stats.knowledgeDocuments} 篇 · ${stats.knowledgeChunks} 片段",
+                        tint = MaterialTheme.colorScheme.primary,
+                        container = MaterialTheme.colorScheme.primaryContainer,
                         showDivider = false
                     )
                 }

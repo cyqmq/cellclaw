@@ -92,7 +92,7 @@ class AutonomyPolicy @Inject constructor() {
             "file.read", "file.list", "settings.get",
             "sensor.read", "notification.send",
             "browser.search", "browser.open", "screen.read",
-            "vision.analyze",
+            "vision.analyze", "knowledge.search",
             "heartbeat.context"
         )
 
@@ -103,7 +103,7 @@ class AutonomyPolicy @Inject constructor() {
         private val basicReads = setOf(
             "contacts.search", "calendar.query",
             "file.read", "file.list", "settings.get", "sensor.read",
-            "browser.search", "browser.open"
+            "browser.search", "browser.open", "knowledge.search"
         )
 
         /** 某权限模式下的默认策略 */

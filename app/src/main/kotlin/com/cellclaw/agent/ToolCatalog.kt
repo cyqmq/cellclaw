@@ -66,6 +66,8 @@ object ToolCatalog {
         ToolMeta("browser.search", "网页搜索", "联网搜索并返回结果摘要", ToolCategory.READ, ToolRisk.LOW),
         ToolMeta("browser.open", "打开网页", "用默认浏览器打开链接", ToolCategory.READ, ToolRisk.LOW),
         ToolMeta("vision.analyze", "图像识别", "分析截图或图片内容", ToolCategory.READ, ToolRisk.LOW),
+        ToolMeta("knowledge.search", "查询本地资料", "从本地资料库检索片段并返回带编号的证据", ToolCategory.READ, ToolRisk.LOW),
+        ToolMeta("knowledge.add", "保存到本地资料", "把用户提供的文本保存到本地资料库供后续检索引用", ToolCategory.FILES, ToolRisk.MEDIUM),
         ToolMeta("heartbeat.context", "获取后台上下文", "读取定时任务所需的当前设备上下文", ToolCategory.READ, ToolRisk.LOW)
     )
 

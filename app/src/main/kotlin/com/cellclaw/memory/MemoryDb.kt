@@ -7,14 +7,15 @@ import com.cellclaw.scheduler.ScheduledTaskDao
 import com.cellclaw.scheduler.ScheduledTaskEntity
 
 @Database(
-    entities = [MessageEntity::class, MemoryFactEntity::class, ScheduledTaskEntity::class],
-    version = 4,
+    entities = [MessageEntity::class, MemoryFactEntity::class, ScheduledTaskEntity::class, KnowledgeChunkEntity::class],
+    version = 5,
     exportSchema = false
 )
 abstract class MemoryDb : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun memoryFactDao(): MemoryFactDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun knowledgeDao(): KnowledgeDao
 }
 
 @Entity(tableName = "messages")
@@ -46,7 +47,31 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-val MEMORY_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3, MIGRATION_3_4)
+/** v4 → v5：记忆敏感标记 + 本地资料证据表（知识库）。 */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE memory_facts ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `knowledge_chunks` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `doc_id` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `content` TEXT NOT NULL,
+                `content_hash` TEXT NOT NULL,
+                `chunk_index` INTEGER NOT NULL,
+                `chunk_type` TEXT NOT NULL,
+                `heading_path` TEXT NOT NULL,
+                `source_name` TEXT NOT NULL,
+                `sensitive` INTEGER NOT NULL,
+                `created_at` INTEGER NOT NULL
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_chunks_doc_id` ON `knowledge_chunks` (`doc_id`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_chunks_content_hash` ON `knowledge_chunks` (`content_hash`)")
+    }
+}
+
+val MEMORY_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
 @Entity(tableName = "memory_facts")
 data class MemoryFactEntity(
@@ -59,8 +84,49 @@ data class MemoryFactEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     /** USER_STATED / INFERRED / DAILY_SUMMARY；默认 fail-closed 为 INFERRED */
     @ColumnInfo(name = "provenance") val provenance: String = MemoryProvenance.INFERRED.name,
-    @ColumnInfo(name = "pinned") val pinned: Boolean = false
+    @ColumnInfo(name = "pinned") val pinned: Boolean = false,
+    /** 含验证码/手机号/密钥等敏感内容：只允许端侧模型使用，云端请求前过滤 */
+    @ColumnInfo(name = "sensitive") val sensitive: Boolean = false
 )
+
+@Entity(
+    tableName = "knowledge_chunks",
+    indices = [Index("doc_id"), Index("content_hash")]
+)
+data class KnowledgeChunkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "doc_id") val docId: String,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "content") val content: String,
+    @ColumnInfo(name = "content_hash") val contentHash: String,
+    @ColumnInfo(name = "chunk_index") val chunkIndex: Int,
+    @ColumnInfo(name = "chunk_type") val chunkType: String,
+    @ColumnInfo(name = "heading_path") val headingPath: String,
+    @ColumnInfo(name = "source_name") val sourceName: String,
+    @ColumnInfo(name = "sensitive") val sensitive: Boolean,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface KnowledgeDao {
+    @Insert
+    suspend fun insertAll(chunks: List<KnowledgeChunkEntity>)
+
+    @Query("SELECT * FROM knowledge_chunks ORDER BY doc_id ASC, chunk_index ASC")
+    suspend fun getAll(): List<KnowledgeChunkEntity>
+
+    @Query("DELETE FROM knowledge_chunks WHERE doc_id = :docId")
+    suspend fun deleteDocument(docId: String)
+
+    @Query("SELECT COUNT(*) FROM knowledge_chunks")
+    suspend fun chunkCount(): Int
+
+    @Query("SELECT COUNT(DISTINCT doc_id) FROM knowledge_chunks")
+    suspend fun documentCount(): Int
+
+    @Query("DELETE FROM knowledge_chunks")
+    suspend fun clear()
+}
 
 @Dao
 interface MessageDao {
@@ -106,6 +172,9 @@ interface MemoryFactDao {
 
     @Query("SELECT * FROM memory_facts WHERE `key` LIKE '%' || :query || '%' OR `value` LIKE '%' || :query || '%'")
     suspend fun search(query: String): List<MemoryFactEntity>
+
+    @Query("SELECT * FROM memory_facts WHERE `key` = :key ORDER BY updated_at DESC")
+    suspend fun getByKey(key: String): List<MemoryFactEntity>
 
     @Query("SELECT * FROM memory_facts WHERE `key` = :key AND value = :value LIMIT 1")
     suspend fun findExact(key: String, value: String): MemoryFactEntity?

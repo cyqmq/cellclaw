@@ -2,10 +2,13 @@ package com.cellclaw.di
 
 import android.content.Context
 import androidx.room.Room
+import com.cellclaw.memory.KnowledgeDao
 import com.cellclaw.memory.MEMORY_MIGRATIONS
 import com.cellclaw.memory.MemoryDb
 import com.cellclaw.memory.MemoryFactDao
 import com.cellclaw.memory.MessageDao
+import com.cellclaw.security.FieldCipher
+import com.cellclaw.security.KeystoreFieldCipher
 import com.cellclaw.provider.AnthropicProvider
 import com.cellclaw.provider.GeminiProvider
 import com.cellclaw.provider.OpenAIProvider
@@ -43,6 +46,13 @@ object AppModule {
 
     @Provides
     fun provideScheduledTaskDao(db: MemoryDb): com.cellclaw.scheduler.ScheduledTaskDao = db.scheduledTaskDao()
+
+    @Provides
+    fun provideKnowledgeDao(db: MemoryDb): KnowledgeDao = db.knowledgeDao()
+
+    @Provides
+    @Singleton
+    fun provideFieldCipher(impl: KeystoreFieldCipher): FieldCipher = impl
 
     @Provides
     @Singleton
@@ -96,7 +106,9 @@ object AppModule {
         messagingOpen: MessagingOpenTool,
         messagingRead: MessagingReadTool,
         messagingReply: MessagingReplyTool,
-        heartbeatContext: HeartbeatContextTool
+        heartbeatContext: HeartbeatContextTool,
+        knowledgeSearch: KnowledgeSearchTool,
+        knowledgeAdd: KnowledgeAddTool
     ): ToolRegistry {
         return ToolRegistry().apply {
             register(
@@ -119,7 +131,8 @@ object AppModule {
                 notificationListen,
                 schedulerTool,
                 messagingOpen, messagingRead, messagingReply,
-                heartbeatContext
+                heartbeatContext,
+                knowledgeSearch, knowledgeAdd
             )
         }
     }

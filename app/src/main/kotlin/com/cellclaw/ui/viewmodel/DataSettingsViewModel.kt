@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cellclaw.config.AppConfig
 import com.cellclaw.memory.ConversationStore
+import com.cellclaw.memory.KnowledgeStore
 import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ModelRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,14 +35,17 @@ data class StorageStats(
     val cacheBytes: Long = 0,
     val filesBytes: Long = 0,
     val conversationCount: Int = 0,
-    val messageCount: Int = 0
+    val messageCount: Int = 0,
+    val knowledgeDocuments: Int = 0,
+    val knowledgeChunks: Int = 0
 )
 
 class DataSettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val appConfig: AppConfig,
     private val modelRepository: ModelRepository,
-    private val conversationStore: ConversationStore
+    private val conversationStore: ConversationStore,
+    private val knowledgeStore: KnowledgeStore
 ) : ViewModel() {
 
     private val _stats = MutableStateFlow(StorageStats())
@@ -58,11 +62,15 @@ class DataSettingsViewModel @Inject constructor(
                 val cache = dirSize(context.cacheDir)
                 val files = dirSize(context.filesDir) + dirSize(context.getExternalFilesDir(null))
                 val convos = runCatching { conversationStore.listConversations() }.getOrDefault(emptyList())
+                val (knowledgeDocs, knowledgeChunks) = runCatching { knowledgeStore.stats() }
+                    .getOrDefault(0 to 0)
                 StorageStats(
                     cacheBytes = cache,
                     filesBytes = files,
                     conversationCount = convos.size,
-                    messageCount = convos.sumOf { it.messageCount }
+                    messageCount = convos.sumOf { it.messageCount },
+                    knowledgeDocuments = knowledgeDocs,
+                    knowledgeChunks = knowledgeChunks
                 )
             }
         }
@@ -89,6 +97,39 @@ class DataSettingsViewModel @Inject constructor(
             _message.value = "聊天记录已清空"
             refreshStats()
         }
+    }
+
+    fun importKnowledge(fileName: String, text: String) {
+        viewModelScope.launch {
+            runCatching {
+                knowledgeStore.addDocument(
+                    title = fileName.substringBeforeLast('.').ifBlank { fileName.ifBlank { "未命名资料" } },
+                    text = text,
+                    sourceName = fileName.ifBlank { "导入" }
+                )
+            }.onSuccess { result ->
+                _message.value = if (result.sensitive) {
+                    "已导入「${result.title}」，共 ${result.chunkCount} 个片段。检测到敏感信息：仅端侧模型可检索，云端请求前会过滤。"
+                } else {
+                    "已导入「${result.title}」，共 ${result.chunkCount} 个片段，可用资料检索带编号引用。"
+                }
+                refreshStats()
+            }.onFailure {
+                _message.value = "导入失败：${it.message ?: "文件无法读取"}"
+            }
+        }
+    }
+
+    fun clearKnowledge() {
+        viewModelScope.launch {
+            runCatching { knowledgeStore.clear() }
+            _message.value = "本地资料已清空"
+            refreshStats()
+        }
+    }
+
+    fun notifyMessage(text: String) {
+        _message.value = text
     }
 
     fun consumeMessage() {

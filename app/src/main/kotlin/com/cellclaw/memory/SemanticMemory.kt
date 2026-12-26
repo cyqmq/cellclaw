@@ -1,5 +1,6 @@
 package com.cellclaw.memory
 
+import com.cellclaw.security.FieldCipher
 import com.cellclaw.security.Redaction
 import kotlinx.coroutines.currentCoroutineContext
 import javax.inject.Inject
@@ -7,7 +8,8 @@ import javax.inject.Singleton
 
 @Singleton
 class SemanticMemory @Inject constructor(
-    private val factDao: MemoryFactDao
+    private val factDao: MemoryFactDao,
+    private val fieldCipher: FieldCipher
 ) {
     /**
      * 写入用户亲口陈述的事实。来源由 CoroutineContext 中的 [UserUtterance] 判定，
@@ -37,9 +39,12 @@ class SemanticMemory @Inject constructor(
         pinned: Boolean
     ) {
         val normalizedKey = key.trim().take(32)
-        val normalizedValue = Redaction.redact(value.trim()).take(120)
+        val rawValue = value.trim()
+        val normalizedValue = Redaction.redact(rawValue).take(120)
         if (normalizedKey.isEmpty() || normalizedValue.isEmpty()) return
 
+        val sensitive = Redaction.containsSensitive(rawValue) || hasSensitivePlaceholder(normalizedValue)
+        val storedValue = fieldCipher.encrypt(PURPOSE, normalizedValue)
         val now = System.currentTimeMillis()
         if (normalizedKey in SINGLE_VALUE_KEYS) {
             // 称呼、居住地等只保留最新值，避免新旧事实互相矛盾
@@ -47,40 +52,47 @@ class SemanticMemory @Inject constructor(
             factDao.upsert(
                 MemoryFactEntity(
                     key = normalizedKey,
-                    value = normalizedValue,
+                    value = storedValue,
                     category = category,
                     createdAt = now,
                     updatedAt = now,
                     provenance = provenance.name,
-                    pinned = pinned
+                    pinned = pinned,
+                    sensitive = sensitive
                 )
             )
             return
         }
 
-        val existing = factDao.findExact(normalizedKey, normalizedValue)
+        // value 字段已加密，按 key 取出后解密比对去重
+        val existing = factDao.getByKey(normalizedKey).firstOrNull {
+            fieldCipher.decrypt(PURPOSE, it.value) == normalizedValue
+        }
         if (existing != null) {
             val upgradedProvenance = if (existing.provenance == MemoryProvenance.USER_STATED.name ||
                 provenance == MemoryProvenance.USER_STATED
             ) MemoryProvenance.USER_STATED.name else provenance.name
             factDao.upsert(
                 existing.copy(
+                    value = storedValue,
                     updatedAt = now,
                     confidence = 1.0f,
                     provenance = upgradedProvenance,
-                    pinned = existing.pinned || pinned
+                    pinned = existing.pinned || pinned,
+                    sensitive = existing.sensitive || sensitive
                 )
             )
         } else {
             factDao.upsert(
                 MemoryFactEntity(
                     key = normalizedKey,
-                    value = normalizedValue,
+                    value = storedValue,
                     category = category,
                     createdAt = now,
                     updatedAt = now,
                     provenance = provenance.name,
-                    pinned = pinned
+                    pinned = pinned,
+                    sensitive = sensitive
                 )
             )
         }
@@ -105,15 +117,17 @@ class SemanticMemory @Inject constructor(
     }
 
     suspend fun recall(category: String): List<MemoryFactEntity> {
-        return factDao.getByCategory(category).map { it.copy(value = Redaction.redact(it.value)) }
+        return factDao.getByCategory(category).map { decode(it) }
     }
 
     suspend fun recallAll(): List<MemoryFactEntity> {
-        return factDao.getAll().map { it.copy(value = Redaction.redact(it.value)) }
+        return factDao.getAll().map { decode(it) }
     }
 
     suspend fun search(query: String): List<MemoryFactEntity> {
-        return factDao.search(query).map { it.copy(value = Redaction.redact(it.value)) }
+        // 值字段加密后不能用 SQL LIKE 搜索，改为解密后过滤
+        return factDao.getAll().map { decode(it) }
+            .filter { it.key.contains(query) || it.value.contains(query) }
     }
 
     suspend fun forget(id: Long) {
@@ -127,10 +141,12 @@ class SemanticMemory @Inject constructor(
     /**
      * 注入提示词的长期记忆：只读取「钉住」或「USER_STATED」的事实，
      * 并按 DATA 处理；推断与每日摘要仅可 recall，不进入自动注入。
+     * [includeSensitive] 为 false（云端模型）时过滤敏感记忆，强制端侧使用。
      */
-    suspend fun buildContext(): String {
+    suspend fun buildContext(includeSensitive: Boolean = true): String {
         val facts = factDao.getInjectable(MAX_FACTS)
-            .map { it.copy(value = Redaction.redact(it.value)) }
+            .filter { includeSensitive || !it.sensitive }
+            .map { decode(it) }
         if (facts.isEmpty()) return ""
 
         val builder = StringBuilder()
@@ -163,8 +179,20 @@ class SemanticMemory @Inject constructor(
         return builder.toString().trimEnd()
     }
 
+    private fun decode(entity: MemoryFactEntity): MemoryFactEntity {
+        val plain = fieldCipher.decrypt(PURPOSE, entity.value)
+        return entity.copy(value = Redaction.redact(plain))
+    }
+
+    private fun hasSensitivePlaceholder(text: String): Boolean =
+        SENSITIVE_PLACEHOLDERS.any { text.contains(it) }
+
     companion object {
+        private const val PURPOSE = "memory"
         private val SINGLE_VALUE_KEYS = setOf("称呼", "居住地", "生日")
+        private val SENSITIVE_PLACEHOLDERS = listOf(
+            "OTP已脱敏", "卡号已脱敏", "手机号已脱敏", "密钥已脱敏", "密码已脱敏", "PIN已脱敏"
+        )
         private const val MAX_FACTS = 40
         private const val MAX_CONTEXT_CHARS = 3500
     }
