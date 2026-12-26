@@ -7,10 +7,11 @@ import com.cellclaw.approval.ApprovalResult
 import com.cellclaw.config.AppConfig
 import com.cellclaw.config.Identity
 import com.cellclaw.memory.ConversationStore
+import com.cellclaw.memory.SemanticMemory
 import com.cellclaw.provider.*
-import com.cellclaw.provider.ProviderManager
 import com.cellclaw.skills.Skill
 import com.cellclaw.skills.SkillRegistry
+import com.cellclaw.tools.ToolInputValidator
 import com.cellclaw.tools.ToolRegistry
 import com.cellclaw.tools.ToolResult
 import kotlinx.coroutines.*
@@ -23,11 +24,12 @@ import javax.inject.Singleton
 
 @Singleton
 class AgentLoop @Inject constructor(
-    private val providerManager: ProviderManager,
+    private val providerManager: com.cellclaw.provider.ProviderManager,
     private val toolRegistry: ToolRegistry,
     private val approvalQueue: ApprovalQueue,
     private val conversationStore: ConversationStore,
     private val identity: Identity,
+    private val semanticMemory: SemanticMemory,
     private val autonomyPolicy: AutonomyPolicy,
     private val appConfig: AppConfig,
     private val skillRegistry: SkillRegistry,
@@ -43,44 +45,66 @@ class AgentLoop @Inject constructor(
     val events: SharedFlow<AgentEvent> = _events.asSharedFlow()
 
     private val conversationHistory = mutableListOf<Message>()
-    private var currentJob: Job? = null
-    private var isHeartbeatRun = false
+
+    // 对话与心跳使用各自独立的 Job：心跳永远不会因为新对话/停止对话被误 cancel，
+    // 用户发消息时则会显式取消正在运行的心跳（用户对话优先）。
+    private var chatJob: Job? = null
+    private var heartbeatJob: Job? = null
     private var currentSkill: Skill? = null
 
-    fun submitMessage(text: String) {
-        submitContent(text, listOf(ContentBlock.Text(text)))
+    fun submitMessage(text: String, memorySource: String? = text) {
+        submitContent(text, listOf(ContentBlock.Text(text)), memorySource)
     }
 
-    /** 提交带图片等多媒体内容的消息；displayText 用于会话记录与界面展示 */
-    fun submitContent(displayText: String, content: List<ContentBlock>) {
-        currentJob?.cancel()
+    /** 提交带图片等多媒体内容的消息；displayText 用于会话记录与界面展示，memorySource 用于长期记忆提取 */
+    fun submitContent(
+        displayText: String,
+        content: List<ContentBlock>,
+        memorySource: String? = displayText
+    ) {
+        chatJob?.cancel()
         val activeSkill = skillRegistry.findByTrigger(displayText)
         currentSkill = activeSkill
-        currentJob = scope.launch {
+        chatJob = scope.launch {
+            val myJob = coroutineContext[Job]
+            // 用户消息优先于后台心跳：显式等待心跳结束，避免两个循环同时写 conversationHistory
+            heartbeatJob?.cancelAndJoin()
+            heartbeatJob = null
             try {
-                isHeartbeatRun = false
                 _state.value = AgentState.THINKING
+                if (!memorySource.isNullOrBlank()) {
+                    runCatching { semanticMemory.extractAndRemember(memorySource) }
+                        .onFailure { Log.w(TAG, "Memory extraction failed: ${it.message}") }
+                }
                 conversationHistory.add(Message(Role.USER, content))
                 conversationStore.addMessage("user", displayText)
                 _events.emit(AgentEvent.UserMessage(displayText))
-                runAgentLoop(activeSkill)
+                runAgentLoop(activeSkill, heartbeatRun = false)
             } catch (e: CancellationException) {
-                _state.value = AgentState.IDLE
+                // 只有仍是当前对话任务时才把状态复位，避免旧任务覆盖新任务的状态
+                if (chatJob === myJob) _state.value = AgentState.IDLE
             } catch (e: Exception) {
-                Log.e(TAG, "Agent loop error: ${e::class.simpleName}: ${e.message}")
-                Log.e(TAG, "Stack trace: ${e.stackTraceToString()}")
-                _state.value = AgentState.ERROR
-                _events.emit(AgentEvent.Error(e.message ?: "Unknown error"))
+                if (chatJob === myJob) {
+                    Log.e(TAG, "Agent loop error: ${e::class.simpleName}: ${e.message}")
+                    Log.e(TAG, "Stack trace: ${e.stackTraceToString()}")
+                    _state.value = AgentState.ERROR
+                    _events.emit(AgentEvent.Error(e.message ?: "Unknown error"))
+                }
+            } finally {
+                if (chatJob === myJob) chatJob = null
             }
         }
     }
 
     /** 开启一个全新的空会话（保留历史会话在列表中） */
     fun newConversation() {
-        currentJob?.cancel()
+        chatJob?.cancel()
+        heartbeatJob?.cancel()
+        chatJob = null
+        heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
-        currentJob = scope.launch {
+        scope.launch {
             val id = conversationStore.createConversation()
             conversationHistory.clear()
             _events.emit(AgentEvent.ConversationChanged(id))
@@ -89,10 +113,13 @@ class AgentLoop @Inject constructor(
 
     /** 切换到指定历史会话，并重新载入上下文 */
     fun switchConversation(id: String) {
-        currentJob?.cancel()
+        chatJob?.cancel()
+        heartbeatJob?.cancel()
+        chatJob = null
+        heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
-        currentJob = scope.launch {
+        scope.launch {
             conversationStore.switchTo(id)
             loadStoredHistory()
             _events.emit(AgentEvent.ConversationChanged(id))
@@ -101,10 +128,13 @@ class AgentLoop @Inject constructor(
 
     /** 清空当前会话的全部消息（保留会话 id 与历史列表） */
     fun clearCurrentConversation() {
-        currentJob?.cancel()
+        chatJob?.cancel()
+        heartbeatJob?.cancel()
+        chatJob = null
+        heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
-        currentJob = scope.launch {
+        scope.launch {
             conversationStore.clearCurrentConversation()
             loadStoredHistory()
             _events.emit(AgentEvent.ConversationChanged(conversationStore.currentId()))
@@ -112,39 +142,48 @@ class AgentLoop @Inject constructor(
     }
 
     /**
-     * Submit a heartbeat prompt. Unlike submitMessage(), this does NOT cancel the
-     * current job. If the agent is busy, it reports SKIPPED_BUSY to the heartbeat manager.
+     * Submit a heartbeat prompt. Unlike submitMessage(), this never cancels the chat job.
+     * If the agent is busy, it reports SKIPPED_BUSY to the heartbeat manager.
      */
     fun submitHeartbeat(prompt: String) {
-        if (_state.value != AgentState.IDLE) {
+        if (_state.value != AgentState.IDLE ||
+            chatJob?.isActive == true ||
+            heartbeatJob?.isActive == true
+        ) {
             heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.SKIPPED_BUSY)
             return
         }
 
-        currentSkill = null
-        currentJob = scope.launch {
+        heartbeatJob = scope.launch {
+            val myJob = coroutineContext[Job]
             try {
-                isHeartbeatRun = true
                 _state.value = AgentState.THINKING
                 // Add to in-memory history but do NOT persist to ConversationStore
                 conversationHistory.add(Message.user(prompt))
                 _events.emit(AgentEvent.HeartbeatStart)
-                runAgentLoop(null)
+                runAgentLoop(null, heartbeatRun = true)
             } catch (e: CancellationException) {
-                _state.value = AgentState.IDLE
+                if (chatJob?.isActive != true && heartbeatJob === myJob) {
+                    _state.value = AgentState.IDLE
+                }
                 heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.SKIPPED_BUSY)
             } catch (e: Exception) {
-                Log.e(TAG, "Heartbeat error: ${e::class.simpleName}: ${e.message}")
-                _state.value = AgentState.ERROR
-                heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.ERROR)
+                if (heartbeatJob === myJob) {
+                    Log.e(TAG, "Heartbeat error: ${e::class.simpleName}: ${e.message}")
+                    _state.value = AgentState.ERROR
+                    heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.ERROR)
+                }
             } finally {
-                isHeartbeatRun = false
+                if (heartbeatJob === myJob) heartbeatJob = null
             }
         }
     }
 
     fun stop() {
-        currentJob?.cancel()
+        chatJob?.cancel()
+        heartbeatJob?.cancel()
+        chatJob = null
+        heartbeatJob = null
         currentSkill = null
         _state.value = AgentState.IDLE
     }
@@ -156,16 +195,89 @@ class AgentLoop @Inject constructor(
     fun resume() {
         if (_state.value == AgentState.PAUSED) {
             _state.value = AgentState.THINKING
-            currentJob = scope.launch { runAgentLoop(currentSkill) }
+            val skill = currentSkill
+            chatJob = scope.launch {
+                val myJob = coroutineContext[Job]
+                try {
+                    runAgentLoop(skill, heartbeatRun = false)
+                } catch (e: CancellationException) {
+                    if (chatJob === myJob) _state.value = AgentState.IDLE
+                } catch (e: Exception) {
+                    if (chatJob === myJob) {
+                        _state.value = AgentState.ERROR
+                        _events.emit(AgentEvent.Error(e.message ?: "Unknown error"))
+                    }
+                } finally {
+                    if (chatJob === myJob) chatJob = null
+                }
+            }
         }
     }
 
-    private suspend fun runAgentLoop(activeSkill: Skill?) {
+    private data class StreamedCompletion(
+        val response: CompletionResponse,
+        val emittedText: Boolean
+    )
+
+    private suspend fun streamCompletion(
+        request: CompletionRequest,
+        emitDeltas: Boolean
+    ): StreamedCompletion {
+        var attempt = 0
+        while (true) {
+            var completed: CompletionResponse? = null
+            var streamError: String? = null
+            var emitted = false
+            try {
+                providerManager.activeProvider().stream(request).collect { event ->
+                    when (event) {
+                        is StreamEvent.TextDelta -> {
+                            if (emitDeltas && event.text.isNotEmpty()) {
+                                emitted = true
+                                _events.emit(AgentEvent.AssistantText(event.text))
+                            }
+                        }
+                        is StreamEvent.Complete -> completed = event.response
+                        is StreamEvent.Error -> streamError = event.message
+                        else -> {}
+                    }
+                }
+                streamError?.let { throw ProviderException(it) }
+                val response = completed ?: throw ProviderException("模型没有返回完整响应")
+                // 兼容只发 Complete、不发 TextDelta 的 Provider：避免界面丢字
+                if (emitDeltas && !emitted) {
+                    val fullText = response.content.filterIsInstance<ContentBlock.Text>()
+                        .filter { !it.thought && it.text.isNotEmpty() }
+                        .joinToString("") { it.text }
+                    if (fullText.isNotEmpty()) {
+                        emitted = true
+                        _events.emit(AgentEvent.AssistantText(fullText))
+                    }
+                }
+                return StreamedCompletion(response, emitted)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 已经在界面上输出过文本就不能重试，避免重复内容；尚未输出时可对 429/5xx/网络错误退避重试
+                if (emitted || attempt >= MAX_STREAM_RETRIES || !isTransientError(e)) throw e
+                attempt++
+                Log.w(TAG, "Transient provider error, retry $attempt/$MAX_STREAM_RETRIES: ${e.message}")
+                delay(RETRY_BASE_DELAY_MS * attempt)
+            }
+        }
+    }
+
+    private fun isTransientError(e: Exception): Boolean {
+        val message = (e.message ?: "").lowercase()
+        return TRANSIENT_ERROR_MARKERS.any { message.contains(it) }
+    }
+
+    private suspend fun runAgentLoop(activeSkill: Skill?, heartbeatRun: Boolean) {
         var iterations = 0
         val maxIterations = appConfig.maxIterations
         var hadToolCallsThisRun = false
 
-        while ((maxIterations == 0 || iterations < maxIterations) && _state.value == AgentState.THINKING) {
+        while (iterations < maxIterations && _state.value == AgentState.THINKING) {
             iterations++
 
             val systemPrompt = buildString {
@@ -174,14 +286,21 @@ class AgentLoop @Inject constructor(
                 if (activeSkill != null) append(skillRegistry.buildActiveSkillPrompt(activeSkill))
             }
 
+            val activeContextLength = providerManager.activeModelConfig()?.contextLength ?: 0
+            val requestMessages = ContextBudget.trimHistory(
+                conversationHistory.toList(),
+                contextLength = activeContextLength,
+                maxOutputTokens = 4096
+            )
             val request = CompletionRequest(
                 systemPrompt = systemPrompt,
-                messages = conversationHistory.toList(),
+                messages = requestMessages,
                 tools = toolRegistry.toApiSchema(),
                 maxTokens = 4096
             )
 
-            val response = providerManager.activeProvider().complete(request)
+            val streamed = streamCompletion(request, emitDeltas = !heartbeatRun)
+            val response = streamed.response
             // 真实请求成功即证明当前模型可用：自动把状态从「待验证」闭环为「已连接」
             providerManager.markActiveVerified()
 
@@ -193,10 +312,9 @@ class AgentLoop @Inject constructor(
                 when (block) {
                     is ContentBlock.Text -> {
                         if (block.thought) {
-                            if (!isHeartbeatRun) _events.emit(AgentEvent.ThinkingText(block.text))
+                            if (!heartbeatRun) _events.emit(AgentEvent.ThinkingText(block.text))
                         } else {
                             textParts.add(block.text)
-                            if (!isHeartbeatRun) _events.emit(AgentEvent.AssistantText(block.text))
                         }
                     }
                     is ContentBlock.ToolUse -> toolCalls.add(block)
@@ -207,10 +325,16 @@ class AgentLoop @Inject constructor(
             // Add assistant message to history
             conversationHistory.add(Message(Role.ASSISTANT, response.content))
 
-            // Only persist to ConversationStore for non-heartbeat runs,
-            // or for heartbeat runs where the agent took action
-            if (textParts.isNotEmpty() && (!isHeartbeatRun || hadToolCallsThisRun)) {
-                conversationStore.addMessage("assistant", textParts.joinToString(""))
+            val visibleText = textParts.joinToString("")
+            if (!heartbeatRun) {
+                if (visibleText.isNotEmpty() || toolCalls.isNotEmpty()) {
+                    val contentSummary = visibleText.ifBlank {
+                        toolCalls.joinToString("；") { "调用「${ToolCatalog.meta(it.name).title}」" }
+                    }
+                    val blocksToStore = response.content.takeIf { toolCalls.isNotEmpty() }
+                    conversationStore.addMessage("assistant", contentSummary, blocks = blocksToStore)
+                }
+                _events.emit(AgentEvent.AssistantTurnComplete(visibleText))
             }
 
             // If no tool calls, we're done
@@ -218,8 +342,7 @@ class AgentLoop @Inject constructor(
                 "toolCalls=${toolCalls.size}, blocks=${response.content.size}, " +
                 "types=${response.content.map { it::class.simpleName }}")
             if (response.stopReason != StopReason.TOOL_USE || toolCalls.isEmpty()) {
-                // Handle heartbeat detection before transitioning to IDLE
-                if (isHeartbeatRun) {
+                if (heartbeatRun) {
                     val detection = HeartbeatDetector.analyze(textParts, hadToolCallsThisRun)
                     _events.emit(AgentEvent.HeartbeatComplete(detection))
 
@@ -242,55 +365,98 @@ class AgentLoop @Inject constructor(
             hadToolCallsThisRun = true
             _state.value = AgentState.EXECUTING_TOOLS
             val toolResults = mutableListOf<ContentBlock>()
+            val toolSummaries = mutableListOf<String>()
 
-            for (call in toolCalls) {
-                if (!isHeartbeatRun) _events.emit(AgentEvent.ToolCallStart(call.name, call.input))
+            try {
+                for (call in toolCalls) {
+                    if (!heartbeatRun) _events.emit(AgentEvent.ToolCallStart(call.name, call.input))
 
-                val tool = toolRegistry.get(call.name)
-                if (tool == null) {
+                    val tool = toolRegistry.get(call.name)
+                    if (tool == null) {
+                        toolResults.add(ContentBlock.ToolResult(
+                            call.id, "Error: Unknown tool '${call.name}'", isError = true
+                        ))
+                        toolSummaries.add("未知工具「${call.name}」")
+                        continue
+                    }
+
+                    // 参数层硬校验：不依赖 System Prompt 的软防护
+                    val validationError = ToolInputValidator.validate(call.name, call.input)
+                    if (validationError != null) {
+                        toolResults.add(ContentBlock.ToolResult(
+                            call.id, "Error: $validationError", isError = true
+                        ))
+                        toolSummaries.add("参数校验未通过「${ToolCatalog.meta(call.name).title}」：${validationError.take(120)}")
+                        if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
+                        continue
+                    }
+
+                    // Check approval
+                    val approved = checkApproval(call.name, call.input, activeSkill)
+                    if (!approved) {
+                        toolResults.add(ContentBlock.ToolResult(
+                            call.id, "Tool execution denied by user", isError = true
+                        ))
+                        toolSummaries.add("已拒绝执行「${ToolCatalog.meta(call.name).title}」")
+                        if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
+                        continue
+                    }
+
+                    // Execute
+                    val result = try {
+                        tool.execute(call.input)
+                    } catch (e: Exception) {
+                        ToolResult.error("Execution failed: ${e.message}")
+                    }
+
+                    val rawResult = if (result.success) {
+                        result.data?.toString() ?: "Success"
+                    } else {
+                        result.error ?: "Unknown error"
+                    }
+                    val resultStr = ContextBudget.truncateToolResult(rawResult)
+
                     toolResults.add(ContentBlock.ToolResult(
-                        call.id, "Error: Unknown tool '${call.name}'", isError = true
+                        call.id, resultStr, isError = !result.success
                     ))
-                    continue
+                    val title = ToolCatalog.meta(call.name).title
+                    toolSummaries.add(
+                        if (result.success) "已完成「$title」"
+                        else "执行失败「$title」：${(result.error ?: "未知错误").take(160)}"
+                    )
+                    if (!heartbeatRun) _events.emit(AgentEvent.ToolCallResult(call.name, result))
                 }
-
-                // Check approval
-                val approved = checkApproval(call.name, call.input, activeSkill)
-                if (!approved) {
-                    toolResults.add(ContentBlock.ToolResult(
-                        call.id, "Tool execution denied by user", isError = true
-                    ))
-                    if (!isHeartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
-                    continue
+            } catch (e: CancellationException) {
+                // 取消/停止时给未完成的 tool_use 补一条结果，避免历史里留下孤立的工具调用
+                for (call in toolCalls) {
+                    val hasResult = toolResults.any { it is ContentBlock.ToolResult && it.toolUseId == call.id }
+                    if (!hasResult) {
+                        toolResults.add(ContentBlock.ToolResult(
+                            call.id, "Tool execution cancelled by user", isError = true
+                        ))
+                        toolSummaries.add("已取消「${ToolCatalog.meta(call.name).title}」")
+                    }
                 }
-
-                // Execute
-                val result = try {
-                    tool.execute(call.input)
-                } catch (e: Exception) {
-                    ToolResult.error("Execution failed: ${e.message}")
+                conversationHistory.add(Message(Role.USER, toolResults))
+                if (!heartbeatRun) {
+                    runCatching {
+                        conversationStore.addMessage("tool", toolSummaries.joinToString("\n"), blocks = toolResults)
+                    }
                 }
-
-                val resultStr = if (result.success) {
-                    result.data?.toString() ?: "Success"
-                } else {
-                    result.error ?: "Unknown error"
-                }
-
-                toolResults.add(ContentBlock.ToolResult(
-                    call.id, resultStr, isError = !result.success
-                ))
-                if (!isHeartbeatRun) _events.emit(AgentEvent.ToolCallResult(call.name, result))
+                throw e
             }
 
-            // Add tool results to history
+            // Add tool results to history and persist structured blocks
             conversationHistory.add(Message(Role.USER, toolResults))
+            if (!heartbeatRun && toolResults.isNotEmpty()) {
+                conversationStore.addMessage("tool", toolSummaries.joinToString("\n"), blocks = toolResults)
+            }
             _state.value = AgentState.THINKING
         }
 
-        if (maxIterations > 0 && iterations >= maxIterations) {
+        if (iterations >= maxIterations) {
             _events.emit(AgentEvent.Error("已达到最大迭代次数（$maxIterations），已停止本次任务"))
-            if (isHeartbeatRun) {
+            if (heartbeatRun) {
                 heartbeatManagerProvider.get().onHeartbeatResult(HeartbeatResult.ERROR)
             }
             _state.value = AgentState.IDLE
@@ -302,9 +468,6 @@ class AgentLoop @Inject constructor(
      * This mirrors OpenClaw's transcript pruning for HEARTBEAT_OK responses.
      */
     private fun pruneLastHeartbeatExchange() {
-        // Walk backwards and remove the heartbeat user message + assistant response.
-        // There may be multiple messages if the agent did tool calls before responding.
-        // For a simple HEARTBEAT_OK (no tools), it's just 2 messages: user + assistant.
         if (conversationHistory.size >= 2) {
             val last = conversationHistory.last()
             val secondLast = conversationHistory[conversationHistory.size - 2]
@@ -326,11 +489,14 @@ class AgentLoop @Inject constructor(
             SkillToolGuard.Decision.ASK -> {
                 val forcedBySkill = SkillToolGuard.forcedAskBySkill(configured, toolName, activeSkill)
                 _state.value = AgentState.WAITING_APPROVAL
-                val description = if (forcedBySkill) {
+                val paramSummary = summarizeParams(params)
+                val baseDescription = if (forcedBySkill) {
                     "技能「${activeSkill!!.name}」需要执行高危操作「${meta.title}」。即使全局为「全自动」，也会先征求你的同意。"
                 } else {
                     "允许执行「${meta.title}」？${meta.description}"
                 }
+                val description = if (paramSummary.isBlank()) baseDescription
+                else "$baseDescription\n参数：$paramSummary"
                 val request = ApprovalRequest(
                     toolName = toolName,
                     parameters = params,
@@ -343,13 +509,17 @@ class AgentLoop @Inject constructor(
         }
     }
 
+    private fun summarizeParams(params: JsonObject): String {
+        if (params.isEmpty()) return ""
+        return params.entries.joinToString("；") { (key, value) ->
+            val raw = value.toString().trim('"').replace("\n", " ")
+            "$key=${raw.take(160)}"
+        }.take(600)
+    }
+
     private suspend fun loadStoredHistory() {
         conversationHistory.clear()
-        val stored = conversationStore.getRecentMessages(200)
-        for (msg in stored) {
-            val role = if (msg.role == "user") Role.USER else Role.ASSISTANT
-            conversationHistory.add(Message(role, listOf(ContentBlock.Text(msg.content))))
-        }
+        conversationHistory.addAll(conversationStore.getRecentApiMessages(200))
     }
 
     fun loadHistory() {
@@ -358,6 +528,13 @@ class AgentLoop @Inject constructor(
 
     companion object {
         private const val TAG = "AgentLoop"
+        private const val MAX_STREAM_RETRIES = 2
+        private const val RETRY_BASE_DELAY_MS = 1200L
+        private val TRANSIENT_ERROR_MARKERS = listOf(
+            "429", "500", "502", "503", "504", "timeout", "timed out",
+            "network", "failed to connect", "unable to resolve host",
+            "connection reset", "connection refused", "unexpected end of stream"
+        )
     }
 }
 
@@ -368,6 +545,7 @@ enum class AgentState {
 sealed class AgentEvent {
     data class UserMessage(val text: String) : AgentEvent()
     data class AssistantText(val text: String) : AgentEvent()
+    data class AssistantTurnComplete(val message: String) : AgentEvent()
     data class ThinkingText(val text: String) : AgentEvent()
     data class ToolCallStart(val name: String, val params: JsonObject) : AgentEvent()
     data class ToolCallResult(val name: String, val result: ToolResult) : AgentEvent()

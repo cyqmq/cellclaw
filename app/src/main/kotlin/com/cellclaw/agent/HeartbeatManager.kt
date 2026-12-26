@@ -1,10 +1,12 @@
 package com.cellclaw.agent
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import com.cellclaw.config.AppConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,10 +17,17 @@ import javax.inject.Singleton
 @Singleton
 class HeartbeatManager @Inject constructor(
     private val agentLoopProvider: Provider<AgentLoop>,
-    private val appConfig: AppConfig
+    private val appConfig: AppConfig,
+    @ApplicationContext private val context: Context
 ) {
     private val agentLoop: AgentLoop get() = agentLoopProvider.get()
     private val handler = Handler(Looper.getMainLooper())
+    private val powerManager: PowerManager? by lazy {
+        runCatching { context.getSystemService(Context.POWER_SERVICE) as PowerManager }.getOrNull()
+    }
+    private val batteryManager: android.os.BatteryManager? by lazy {
+        runCatching { context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager }.getOrNull()
+    }
     private var running = false
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -62,6 +71,7 @@ class HeartbeatManager @Inject constructor(
         if (context != null && running) {
             // New task context — reset backoff to poll aggressively
             resetBackoff()
+            renewWakeLock()
             handler.removeCallbacks(tickRunnable)
             scheduleNext()
             Log.d(TAG, "Task context set: $context, reset to base interval")
@@ -107,11 +117,24 @@ class HeartbeatManager @Inject constructor(
             }
         }
 
-        renewWakeLock()
+        // 只有存在活动任务时才续期 WakeLock；普通待机不再长期持有唤醒锁
+        if (_activeTaskContext.value != null) {
+            renewWakeLock()
+        }
 
         if (running) {
             scheduleNext()
         }
+    }
+
+    private fun shouldPollWithoutTask(): Boolean {
+        if (!appConfig.heartbeatAlwaysPoll) return false
+        val pm = powerManager
+        if (pm == null) return true
+        val interactive = runCatching { pm.isInteractive }.getOrDefault(true)
+        val charging = runCatching { batteryManager?.isCharging == true }.getOrDefault(false)
+        // 允许「始终轮询」时，也只在屏幕亮或充电时轮询，避免熄屏持续耗电
+        return interactive || charging
     }
 
     private fun onTick() {
@@ -129,9 +152,10 @@ class HeartbeatManager @Inject constructor(
         }
 
         val taskContext = _activeTaskContext.value
-        if (taskContext == null && !appConfig.heartbeatAlwaysPoll) {
-            // No active task and not configured to always poll — use long interval
+        if (taskContext == null && !shouldPollWithoutTask()) {
+            // 没有活动任务且未满足轮询条件（未开启始终轮询 / 熄屏未充电）→ 长间隔待机
             currentIntervalMs = MAX_INTERVAL_MS
+            _state.value = HeartbeatState.ACTIVE
             scheduleNext()
             return
         }
@@ -171,17 +195,17 @@ class HeartbeatManager @Inject constructor(
     companion object {
         private const val TAG = "HeartbeatManager"
 
-        const val MIN_INTERVAL_MS = 3_000L           // 3 seconds absolute floor
-        const val BASE_INTERVAL_MS = 5_000L           // 5 seconds
-        const val MAX_INTERVAL_MS = 60_000L            // 60 seconds
+        const val MIN_INTERVAL_MS = 10_000L          // 10 seconds absolute floor
+        const val BASE_INTERVAL_MS = 15_000L          // 15 seconds while actively monitoring
+        const val MAX_INTERVAL_MS = 120_000L          // 120 seconds idle
         const val WAKE_LOCK_DURATION_MS = 5 * 60_000L  // 5 minutes, renewable
 
-        // Backoff schedule matching openclaw: 5s -> 10s -> 30s -> 60s
+        // Backoff schedule: 15s -> 30s -> 60s -> 120s
         private val BACKOFF_SCHEDULE = listOf(
-            5_000L,   // after 1st OK
-            10_000L,  // after 2nd OK
-            30_000L,  // after 3rd OK
-            60_000L   // after 4th+ OK
+            15_000L,   // after 1st OK
+            30_000L,   // after 2nd OK
+            60_000L,   // after 3rd OK
+            120_000L   // after 4th+ OK
         )
     }
 }

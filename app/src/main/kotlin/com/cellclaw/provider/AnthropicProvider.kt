@@ -54,122 +54,163 @@ class AnthropicProvider @Inject constructor() : Provider {
             parseCompletionResponse(json.parseToJsonElement(responseBody).jsonObject)
         }
 
+    private class StreamBlock(val type: String) {
+        var id: String = ""
+        var name: String = ""
+        val text = StringBuilder()
+        val thinking = StringBuilder()
+        val signature = StringBuilder()
+        val input = StringBuilder()
+    }
+
     override fun stream(request: CompletionRequest): Flow<StreamEvent> = flow {
         val body = buildRequestBody(request, stream = true)
         val httpRequest = buildHttpRequest(body)
-        val response = client.newCall(httpRequest).execute()
-
-        if (!response.isSuccessful) {
-            val errorBody = response.body?.string() ?: "Unknown error"
-            emit(StreamEvent.Error("API error ${response.code}: $errorBody"))
-            return@flow
-        }
-
-        val reader = response.body?.byteStream()?.bufferedReader()
-            ?: throw ProviderException("Empty response stream")
-
-        val contentBlocks = mutableListOf<ContentBlock>()
-        var currentToolId = ""
-        var currentToolName = ""
-        var currentToolInput = StringBuilder()
-        var currentText = StringBuilder()
-        var stopReason = StopReason.END_TURN
-
+        val call = client.newCall(httpRequest)
+        var response: okhttp3.Response? = null
         try {
-            var sseEvent = ""
-            var sseData = StringBuilder()
+            response = call.execute()
+            if (!response.isSuccessful) {
+                val errorBody = response.body?.string() ?: "Unknown error"
+                emit(StreamEvent.Error("API error ${response.code}: $errorBody"))
+                return@flow
+            }
 
-            while (true) {
-                val line = reader.readLine() ?: break
+            val reader = response.body?.byteStream()?.bufferedReader()
+                ?: throw ProviderException("Empty response stream")
 
-                when {
-                    line.startsWith("event: ") -> sseEvent = line.removePrefix("event: ").trim()
-                    line.startsWith("data: ") -> sseData.append(line.removePrefix("data: "))
-                    line.isBlank() -> {
-                        if (sseEvent.isNotEmpty() && sseData.isNotEmpty()) {
-                            val data = sseData.toString()
-                            when (sseEvent) {
-                                "content_block_start" -> {
-                                    val block = json.parseToJsonElement(data).jsonObject
-                                    val cb = block["content_block"]?.jsonObject
-                                    if (cb != null && cb["type"]?.jsonPrimitive?.content == "tool_use") {
-                                        if (currentText.isNotEmpty()) {
-                                            contentBlocks.add(ContentBlock.Text(currentText.toString()))
-                                            currentText = StringBuilder()
-                                        }
-                                        currentToolId = cb["id"]?.jsonPrimitive?.content ?: ""
-                                        currentToolName = cb["name"]?.jsonPrimitive?.content ?: ""
-                                        currentToolInput = StringBuilder()
-                                        emit(StreamEvent.ToolUseStart(currentToolId, currentToolName))
-                                    }
-                                }
-                                "content_block_delta" -> {
-                                    val block = json.parseToJsonElement(data).jsonObject
-                                    val delta = block["delta"]?.jsonObject
-                                    if (delta != null) {
-                                        when (delta["type"]?.jsonPrimitive?.content) {
-                                            "text_delta" -> {
-                                                val text = delta["text"]?.jsonPrimitive?.content ?: ""
-                                                currentText.append(text)
-                                                emit(StreamEvent.TextDelta(text))
+            val blocksByIndex = sortedMapOf<Int, StreamBlock>()
+            var stopReason = StopReason.END_TURN
+            var usage: Usage? = null
+
+            try {
+                var sseEvent = ""
+                val sseData = StringBuilder()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        line.startsWith("event:") -> sseEvent = line.removePrefix("event:").trim()
+                        line.startsWith("data:") -> {
+                            if (sseData.isNotEmpty()) sseData.append("\n")
+                            sseData.append(line.removePrefix("data:").trim())
+                        }
+                        line.isBlank() -> {
+                            if (sseEvent.isNotEmpty() && sseData.isNotEmpty()) {
+                                val data = sseData.toString()
+                                val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
+                                if (obj != null) {
+                                    when (sseEvent) {
+                                        "content_block_start" -> {
+                                            val index = obj["index"]?.jsonPrimitive?.intOrNull ?: 0
+                                            val cb = obj["content_block"]?.jsonObject
+                                            val type = cb?.get("type")?.jsonPrimitive?.content ?: "text"
+                                            val block = StreamBlock(type)
+                                            if (type == "tool_use") {
+                                                block.id = cb?.get("id")?.jsonPrimitive?.content ?: ""
+                                                block.name = cb?.get("name")?.jsonPrimitive?.content ?: ""
+                                                emit(StreamEvent.ToolUseStart(block.id, block.name))
+                                            } else if (type == "thinking") {
+                                                block.thinking.append(cb?.get("thinking")?.jsonPrimitive?.content ?: "")
+                                            } else if (type == "text") {
+                                                block.text.append(cb?.get("text")?.jsonPrimitive?.content ?: "")
                                             }
-                                            "input_json_delta" -> {
-                                                val partial = delta["partial_json"]?.jsonPrimitive?.content ?: ""
-                                                currentToolInput.append(partial)
-                                                emit(StreamEvent.ToolUseInputDelta(partial))
+                                            blocksByIndex[index] = block
+                                        }
+                                        "content_block_delta" -> {
+                                            val index = obj["index"]?.jsonPrimitive?.intOrNull ?: 0
+                                            val block = blocksByIndex[index] ?: StreamBlock("text").also { blocksByIndex[index] = it }
+                                            val delta = obj["delta"]?.jsonObject
+                                            if (delta != null) {
+                                                when (delta["type"]?.jsonPrimitive?.content) {
+                                                    "text_delta" -> {
+                                                        val text = delta["text"]?.jsonPrimitive?.content ?: ""
+                                                        block.text.append(text)
+                                                        if (text.isNotEmpty()) emit(StreamEvent.TextDelta(text))
+                                                    }
+                                                    "thinking_delta" -> {
+                                                        block.thinking.append(delta["thinking"]?.jsonPrimitive?.content ?: "")
+                                                    }
+                                                    "signature_delta" -> {
+                                                        block.signature.append(delta["signature"]?.jsonPrimitive?.content ?: "")
+                                                    }
+                                                    "input_json_delta" -> {
+                                                        val partial = delta["partial_json"]?.jsonPrimitive?.content ?: ""
+                                                        block.input.append(partial)
+                                                        if (partial.isNotEmpty()) emit(StreamEvent.ToolUseInputDelta(partial))
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
-                                "content_block_stop" -> {
-                                    if (currentToolName.isNotEmpty()) {
-                                        val inputJson = try {
-                                            json.parseToJsonElement(currentToolInput.toString()).jsonObject
-                                        } catch (_: Exception) {
-                                            JsonObject(emptyMap())
+                                        "message_delta" -> {
+                                            val delta = obj["delta"]?.jsonObject
+                                            val reason = delta?.get("stop_reason")?.jsonPrimitive?.content
+                                            stopReason = when (reason) {
+                                                "tool_use" -> StopReason.TOOL_USE
+                                                "max_tokens" -> StopReason.MAX_TOKENS
+                                                else -> StopReason.END_TURN
+                                            }
+                                            obj["usage"]?.jsonObject?.let { u ->
+                                                usage = Usage(
+                                                    inputTokens = u["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+                                                    outputTokens = u["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0
+                                                )
+                                            }
                                         }
-                                        contentBlocks.add(
-                                            ContentBlock.ToolUse(currentToolId, currentToolName, inputJson)
-                                        )
-                                        currentToolId = ""
-                                        currentToolName = ""
-                                        currentToolInput = StringBuilder()
+                                        "message_stop" -> {
+                                            val contentBlocks = mutableListOf<ContentBlock>()
+                                            for (block in blocksByIndex.values) {
+                                                when (block.type) {
+                                                    "thinking" -> {
+                                                        contentBlocks.add(ContentBlock.Text(
+                                                            text = block.thinking.toString(),
+                                                            thoughtSignature = block.signature.toString().ifBlank { null },
+                                                            thought = true
+                                                        ))
+                                                    }
+                                                    "text" -> {
+                                                        if (block.text.isNotEmpty()) {
+                                                            contentBlocks.add(ContentBlock.Text(block.text.toString()))
+                                                        }
+                                                    }
+                                                    "tool_use" -> {
+                                                        val inputJson = runCatching {
+                                                            json.parseToJsonElement(block.input.toString().ifBlank { "{}" }).jsonObject
+                                                        }.getOrDefault(JsonObject(emptyMap()))
+                                                        contentBlocks.add(ContentBlock.ToolUse(block.id, block.name, inputJson))
+                                                    }
+                                                }
+                                            }
+                                            if (contentBlocks.any { it is ContentBlock.ToolUse }) {
+                                                stopReason = StopReason.TOOL_USE
+                                            }
+                                            emit(StreamEvent.Complete(CompletionResponse(contentBlocks, stopReason, usage)))
+                                        }
+                                        "error" -> {
+                                            val error = obj["error"]?.jsonObject
+                                            val message = error?.get("message")?.jsonPrimitive?.content ?: data
+                                            emit(StreamEvent.Error(message))
+                                        }
                                     }
                                 }
-                                "message_delta" -> {
-                                    val block = json.parseToJsonElement(data).jsonObject
-                                    val delta = block["delta"]?.jsonObject
-                                    val reason = delta?.get("stop_reason")?.jsonPrimitive?.content
-                                    stopReason = when (reason) {
-                                        "tool_use" -> StopReason.TOOL_USE
-                                        "max_tokens" -> StopReason.MAX_TOKENS
-                                        else -> StopReason.END_TURN
-                                    }
-                                }
-                                "message_stop" -> {
-                                    if (currentText.isNotEmpty()) {
-                                        contentBlocks.add(ContentBlock.Text(currentText.toString()))
-                                    }
-                                    emit(StreamEvent.Complete(
-                                        CompletionResponse(contentBlocks, stopReason)
-                                    ))
-                                }
-                                "error" -> {
-                                    val block = json.parseToJsonElement(data).jsonObject
-                                    val error = block["error"]?.jsonObject
-                                    val message = error?.get("message")?.jsonPrimitive?.content ?: data
-                                    emit(StreamEvent.Error(message))
-                                }
+                                sseEvent = ""
+                                sseData.clear()
                             }
                         }
-                        sseEvent = ""
-                        sseData = StringBuilder()
                     }
                 }
+            } finally {
+                reader.close()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            call.cancel()
+            throw e
+        } catch (e: Exception) {
+            if (!call.isCanceled()) {
+                emit(StreamEvent.Error(e.message ?: "Unknown stream error"))
             }
         } finally {
-            reader.close()
-            response.close()
+            call.cancel()
+            response?.close()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -201,11 +242,7 @@ class AnthropicProvider @Inject constructor() : Provider {
             }
 
             if (request.tools.isNotEmpty()) {
-                putJsonArray("tools") {
-                    for (tool in request.tools) {
-                        add(toolToJson(tool))
-                    }
-                }
+                put("tools", ToolSchema.toAnthropicFormat(request.tools))
             }
         }
 
@@ -245,32 +282,6 @@ class AnthropicProvider @Inject constructor() : Provider {
                 put("data", block.base64Data)
             }
         }
-    }
-
-    private fun toolToJson(tool: ToolApiDefinition): JsonObject = buildJsonObject {
-        put("name", tool.name)
-        put("description", tool.description)
-        put("input_schema", buildJsonObject {
-            put("type", tool.inputSchema.type)
-            putJsonObject("properties") {
-                for ((key, prop) in tool.inputSchema.properties) {
-                    putJsonObject(key) {
-                        put("type", prop.type)
-                        put("description", prop.description)
-                        prop.enum?.let { enumValues ->
-                            putJsonArray("enum") {
-                                enumValues.forEach { add(it) }
-                            }
-                        }
-                    }
-                }
-            }
-            if (tool.inputSchema.required.isNotEmpty()) {
-                putJsonArray("required") {
-                    tool.inputSchema.required.forEach { add(it) }
-                }
-            }
-        })
     }
 
     private fun buildHttpRequest(body: String): Request = Request.Builder()

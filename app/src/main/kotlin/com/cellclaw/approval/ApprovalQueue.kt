@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -28,7 +29,8 @@ class ApprovalQueue @Inject constructor() {
         _requests.value = _requests.value + request
 
         return try {
-            deferred.await()
+            // 无人响应时自动拒绝，避免旧审批永久挂起或误批
+            withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { deferred.await() } ?: ApprovalResult.DENIED
         } finally {
             pendingApprovals.remove(id)
             _requests.value = _requests.value.filter { it.id != id }
@@ -44,6 +46,11 @@ class ApprovalQueue @Inject constructor() {
 
     fun respondAll(result: ApprovalResult) {
         pendingApprovals.forEach { (_, deferred) -> deferred.complete(result) }
+    }
+
+    companion object {
+        /** 超过 30 秒未确认的操作自动拒绝 */
+        const val APPROVAL_TIMEOUT_MS = 30_000L
     }
 }
 

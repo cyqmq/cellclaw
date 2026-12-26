@@ -136,6 +136,11 @@ fun AddModelScreen(
             testError = mismatchReason
             return
         }
+        com.cellclaw.model.BaseUrlPolicy.validate(preset.type, baseUrl)?.let {
+            testError = it
+            advancedExpanded = true
+            return
+        }
         val headerCheck = validateHeaders(customHeaders)
         if (headerCheck != null) {
             headersError = headerCheck
@@ -167,6 +172,11 @@ fun AddModelScreen(
         if (apiKey.isBlank() && preset.type != "custom") { testError = "请填写 API Key"; return }
         if (modelId.isBlank()) { testError = "请先选择或填写模型 ID"; return }
         if (baseUrl.isBlank()) { testError = "请填写 API 地址"; return }
+        com.cellclaw.model.BaseUrlPolicy.validate(preset.type, baseUrl)?.let {
+            testError = it
+            advancedExpanded = true
+            return
+        }
         if (mismatchReason != null) { testError = mismatchReason; return }
         val headerCheck = validateHeaders(customHeaders)
         if (headerCheck != null) {
@@ -335,6 +345,11 @@ fun AddModelScreen(
                     text = if (fetching) "拉取中..." else "从服务商拉取模型列表",
                     onClick = {
                         if (baseUrl.isBlank()) { fetchError = "请先填写 API 地址"; return@ClawTonalButton }
+                        com.cellclaw.model.BaseUrlPolicy.validate(preset.type, baseUrl)?.let {
+                            fetchError = it
+                            advancedExpanded = true
+                            return@ClawTonalButton
+                        }
                         if (apiKey.isBlank() && preset.type != "custom") { fetchError = "请先填写 API Key"; return@ClawTonalButton }
                         fetching = true
                         fetchError = null

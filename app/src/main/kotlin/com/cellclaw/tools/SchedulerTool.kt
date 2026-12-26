@@ -34,7 +34,6 @@ Actions:
         ),
         required = listOf("action")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val action = params["action"]?.jsonPrimitive?.contentOrNull

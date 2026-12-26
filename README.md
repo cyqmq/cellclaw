@@ -16,6 +16,7 @@
 - 📱 **快捷磁贴** —— 通知栏一键截图并让 AI 解释当前屏幕
 - 🎤 **语音** —— 语音输入 / 自动朗读回复 / 唤醒词
 - 🔐 **本地加密** —— API Key 用 Android Keystore 加密，无遥测、无追踪
+- 🧠 **长期记忆** —— 自动记住你的称呼、偏好与明确要求记住的事，并在后续对话中作为背景资料带入；只保存在本机
 
 ---
 
@@ -44,7 +45,7 @@
 
 ## 📥 安装
 
-1. 从 [Releases](https://github.com/cyqmq/cellclaw/releases) 下载最新的 `CellClaw-v0.3.0.apk`
+1. 从 [Releases](https://github.com/cyqmq/cellclaw/releases/latest) 下载最新版本的 `CellClaw-v*.apk`
 2. 传到手机，点击安装（需允许"未知来源"）
 3. 首次启动按向导配置：
 
@@ -88,7 +89,8 @@ RELEASE_KEY_PASSWORD=...
 - API Key 使用 Android Keystore（AES-256-GCM）加密存储，不落明文
 - 所有对话直接发往你选择的 AI 厂商，不经第三方服务器
 - 无遥测、无分析、无追踪
-- 敏感操作可通过自主级别控制，需要时需生物识别/审批确认
+- 敏感操作按当前权限模式逐项确认；高风险工具与危险命令有额外校验，Shell 执行会写入本机审计日志
+- 只允许 HTTPS 模型地址；仅用户显式添加的「自定义」模型可连接本机 HTTP（例如 Ollama）
 
 ---
 

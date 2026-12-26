@@ -1,12 +1,14 @@
 package com.cellclaw.memory
 
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.cellclaw.scheduler.ScheduledTaskDao
 import com.cellclaw.scheduler.ScheduledTaskEntity
 
 @Database(
     entities = [MessageEntity::class, MemoryFactEntity::class, ScheduledTaskEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MemoryDb : RoomDatabase() {
@@ -21,8 +23,17 @@ data class MessageEntity(
     @ColumnInfo(name = "role") val role: String,
     @ColumnInfo(name = "content") val content: String,
     @ColumnInfo(name = "timestamp") val timestamp: Long = System.currentTimeMillis(),
-    @ColumnInfo(name = "conversation_id") val conversationId: String = "default"
+    @ColumnInfo(name = "conversation_id") val conversationId: String = "default",
+    /** 结构化消息块（tool_use / tool_result / 图片）JSON；旧数据为空 */ 
+    @ColumnInfo(name = "blocks_json") val blocksJson: String? = null
 )
+
+/** v2 → v3：为消息增加结构化内容列，保留全部历史会话与记忆。 */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN blocks_json TEXT")
+    }
+}
 
 @Entity(tableName = "memory_facts")
 data class MemoryFactEntity(
@@ -72,6 +83,12 @@ interface MemoryFactDao {
 
     @Query("SELECT * FROM memory_facts WHERE `key` LIKE '%' || :query || '%' OR `value` LIKE '%' || :query || '%'")
     suspend fun search(query: String): List<MemoryFactEntity>
+
+    @Query("SELECT * FROM memory_facts WHERE `key` = :key AND value = :value LIMIT 1")
+    suspend fun findExact(key: String, value: String): MemoryFactEntity?
+
+    @Query("DELETE FROM memory_facts WHERE `key` = :key")
+    suspend fun deleteByKey(key: String)
 
     @Query("DELETE FROM memory_facts WHERE id = :id")
     suspend fun delete(id: Long)

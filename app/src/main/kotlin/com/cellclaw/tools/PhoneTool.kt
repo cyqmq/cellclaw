@@ -19,11 +19,11 @@ class PhoneCallTool @Inject constructor(
         ),
         required = listOf("number")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val number = params["number"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'number' parameter")
+        ToolInputValidator.validatePhone(number, "number")?.let { return ToolResult.error(it) }
 
         return try {
             val intent = Intent(Intent.ACTION_CALL).apply {
@@ -52,7 +52,6 @@ class PhoneLogTool @Inject constructor(
                 enum = listOf("incoming", "outgoing", "missed", "all"))
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val limit = params["limit"]?.jsonPrimitive?.intOrNull ?: 20

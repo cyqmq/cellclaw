@@ -22,7 +22,6 @@ class SettingsTool @Inject constructor(
                 enum = listOf("battery", "wifi", "brightness", "all"))
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val info = params["info"]?.jsonPrimitive?.contentOrNull ?: "all"

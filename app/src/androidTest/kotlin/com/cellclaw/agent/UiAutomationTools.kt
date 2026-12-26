@@ -25,7 +25,6 @@ Use this to understand what's on screen before deciding what action to take."""
             "wait_ms" to ParameterProperty("integer", "Optional delay in ms before reading (default 0)")
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         return try {
@@ -127,7 +126,6 @@ Actions: tap (by text or coordinates), type (into focused field), swipe (left/ri
         ),
         required = listOf("action")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val action = params["action"]?.jsonPrimitive?.content

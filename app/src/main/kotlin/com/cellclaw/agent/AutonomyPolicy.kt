@@ -10,7 +10,7 @@ enum class PermissionProfile(val displayName: String, val description: String) {
     ),
     BALANCED(
         "平衡",
-        "读取自动放行；发送、删除、修改等敏感操作先问你。"
+        "基础读取自动放行；发送、删除、读取短信/通知/通话记录以及自动操作会先问你。"
     ),
     CAUTIOUS(
         "谨慎",
@@ -81,21 +81,27 @@ class AutonomyPolicy @Inject constructor() {
     companion object {
         val allTools: List<String> = ToolCatalog.all.map { it.name }
 
+        /** 高敏感读取：即使「平衡」模式也必须先询问，避免短信/通知/通话记录默认可发往外部模型 */
+        val sensitiveReads = setOf(
+            "sms.read", "phone.log", "notification.listen", "messaging.read",
+            "clipboard.read", "location.get", "screen.capture"
+        )
+
         private val readOps = setOf(
-            "sms.read", "contacts.search", "calendar.query", "location.get",
-            "clipboard.read", "file.read", "file.list", "settings.get",
-            "sensor.read", "phone.log", "notification.send", "notification.listen",
-            "browser.search", "browser.open", "screen.read", "screen.capture",
-            "vision.analyze", "messaging.read",
+            "contacts.search", "calendar.query",
+            "file.read", "file.list", "settings.get",
+            "sensor.read", "notification.send",
+            "browser.search", "browser.open", "screen.read",
+            "vision.analyze",
             "heartbeat.context"
         )
 
         private val appControl = setOf(
-            "app.launch", "app.automate", "messaging.open"
+            "app.launch"
         )
 
         private val basicReads = setOf(
-            "contacts.search", "calendar.query", "clipboard.read",
+            "contacts.search", "calendar.query",
             "file.read", "file.list", "settings.get", "sensor.read",
             "browser.search", "browser.open"
         )
@@ -106,6 +112,7 @@ class AutonomyPolicy @Inject constructor() {
                 when (profile) {
                     PermissionProfile.FULL_AUTO -> ToolApprovalPolicy.AUTO
                     PermissionProfile.BALANCED -> when {
+                        tool in sensitiveReads -> ToolApprovalPolicy.ASK
                         tool in readOps -> ToolApprovalPolicy.AUTO
                         tool in appControl -> ToolApprovalPolicy.AUTO
                         else -> ToolApprovalPolicy.ASK

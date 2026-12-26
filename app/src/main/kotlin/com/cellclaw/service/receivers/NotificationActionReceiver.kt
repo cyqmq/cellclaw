@@ -43,13 +43,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_REPLY -> handleReply(context, intent, entryPoint)
             ACTION_SCREENSHOT_EXPLAIN -> handleScreenshotExplain(context, entryPoint)
-            ACTION_APPROVE_ALL -> {
-                entryPoint.approvalQueue().respondAll(ApprovalResult.APPROVED)
-                Log.d(TAG, "Approved all pending requests")
-            }
-            ACTION_DENY_ALL -> {
-                entryPoint.approvalQueue().respondAll(ApprovalResult.DENIED)
-                Log.d(TAG, "Denied all pending requests")
+            // 通知栏不再提供「全部允许」：审批必须逐项查看参数后在应用内确认
+            ACTION_APPROVE_ALL, ACTION_DENY_ALL -> {
+                Log.w(TAG, "Ignoring legacy bulk approval action: ${intent.action}")
             }
         }
     }

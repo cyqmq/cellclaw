@@ -139,10 +139,13 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("notification_reply_enabled", true)
         set(value) = prefs.edit().putBoolean("notification_reply_enabled", value).apply()
 
-    /** Max agent loop iterations. 0 = unlimited. */
+    /** 单次任务最多执行多少轮工具调用；默认 25，避免模型持续 tool_use 时无限循环。 */
     var maxIterations: Int
-        get() = prefs.getInt("max_iterations", 0)
-        set(value) = prefs.edit().putInt("max_iterations", value).apply()
+        get() {
+            val stored = prefs.getInt(KEY_MAX_ITERATIONS, DEFAULT_MAX_ITERATIONS)
+            return if (stored in MIN_MAX_ITERATIONS..MAX_MAX_ITERATIONS) stored else DEFAULT_MAX_ITERATIONS
+        }
+        set(value) = prefs.edit().putInt(KEY_MAX_ITERATIONS, value.coerceIn(MIN_MAX_ITERATIONS, MAX_MAX_ITERATIONS)).apply()
 
     var permissionProfile: String
         get() = prefs.getString("permission_profile", "BALANCED") ?: "BALANCED"
@@ -232,4 +235,11 @@ class AppConfig @Inject constructor(
     var ignoredUpdateVersion: String
         get() = prefs.getString("ignored_update_version", "") ?: ""
         set(value) = prefs.edit().putString("ignored_update_version", value).apply()
+
+    companion object {
+        private const val KEY_MAX_ITERATIONS = "max_iterations"
+        private const val MIN_MAX_ITERATIONS = 5
+        const val DEFAULT_MAX_ITERATIONS = 25
+        private const val MAX_MAX_ITERATIONS = 100
+    }
 }

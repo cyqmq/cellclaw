@@ -23,14 +23,14 @@ class BrowserOpenTool @Inject constructor(
         ),
         required = listOf("url")
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val url = params["url"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'url' parameter")
+        ToolInputValidator.validateHttpUrl(url)?.let { return ToolResult.error(it) }
 
         return try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)
@@ -56,7 +56,6 @@ class BrowserSearchTool @Inject constructor(
         ),
         required = listOf("query")
     )
-    override val requiresApproval = false
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)

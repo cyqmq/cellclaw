@@ -64,8 +64,7 @@ class ToolRegistryTest {
 
 class FakeTool(
     override val name: String,
-    override val description: String,
-    override val requiresApproval: Boolean = false
+    override val description: String
 ) : Tool {
     override val parameters = ToolParameters()
     override suspend fun execute(params: JsonObject): ToolResult {

@@ -82,6 +82,7 @@ fun HubSettingsScreen(
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
     val autoStartOnBoot by viewModel.autoStartOnBoot.collectAsState()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
+    val maxIterations by viewModel.maxIterations.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -90,6 +91,7 @@ fun HubSettingsScreen(
     var awaitingOverlayGrant by remember { mutableStateOf(false) }
     var hasNotificationPermission by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    var showIterationsDialog by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -508,6 +510,20 @@ fun HubSettingsScreen(
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = onOpenDataSettings
                     )
+                    ClawSettingRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "单次任务步数上限",
+                        subtitle = "达到上限自动停止，避免模型反复调用工具消耗额度",
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { showIterationsDialog = true },
+                        trailing = {
+                            ClawTag(
+                                text = "$maxIterations 步",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    )
                     ClawToggleRow(
                         icon = Icons.Rounded.SystemUpdateAlt,
                         title = "自动检查更新",
@@ -540,6 +556,40 @@ fun HubSettingsScreen(
                 )
             }
         }
+    }
+
+    if (showIterationsDialog) {
+        ClawDialog(
+            onDismissRequest = { showIterationsDialog = false },
+            icon = Icons.Rounded.Tune,
+            title = "单次任务步数上限",
+            confirmLabel = "完成",
+            onConfirm = { showIterationsDialog = false },
+            text = {
+                Text(
+                    "模型连续调用工具的轮数达到上限后会自动停止，避免停不下来持续消耗额度。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (value in listOf(15, 25, 40, 60)) {
+                        ClawPill(
+                            text = "$value 步",
+                            selected = maxIterations == value,
+                            onClick = {
+                                viewModel.setMaxIterations(value)
+                                showIterationsDialog = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true
+                        )
+                    }
+                }
+            }
+        )
     }
 }
 

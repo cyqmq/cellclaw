@@ -22,7 +22,6 @@ class AppLaunchTool @Inject constructor(
             "app_name" to ParameterProperty("string", "App name to search for (e.g. Tinder)")
         )
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val packageName = params["package_name"]?.jsonPrimitive?.contentOrNull
@@ -104,7 +103,6 @@ Requires accessibility permission enabled in system settings."""
         ),
         required = listOf("action")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val action = params["action"]?.jsonPrimitive?.content
@@ -160,7 +158,6 @@ Use this to understand what's on screen before deciding what action to take."""
             "wait_ms" to ParameterProperty("integer", "Optional delay in ms before reading (useful after screen transitions, default 0)")
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         return try {

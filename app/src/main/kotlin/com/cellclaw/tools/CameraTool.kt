@@ -25,7 +25,6 @@ class CameraSnapTool @Inject constructor(
                 enum = listOf("front", "back"))
         )
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         return try {
@@ -66,7 +65,6 @@ class CameraRecordTool @Inject constructor(
                 enum = listOf("front", "back"))
         )
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         return try {

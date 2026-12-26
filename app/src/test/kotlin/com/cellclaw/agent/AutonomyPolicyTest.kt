@@ -14,23 +14,33 @@ class AutonomyPolicyTest {
     }
 
     @Test
-    fun `read operations default to AUTO`() {
-        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.read"))
+    fun `basic read operations default to AUTO`() {
         assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("contacts.search"))
         assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("calendar.query"))
-        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("location.get"))
         assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("file.read"))
         assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("settings.get"))
+        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("browser.search"))
+    }
+
+    @Test
+    fun `sensitive reads and automation ask under balanced profile`() {
+        for (tool in listOf(
+            "sms.read", "phone.log", "notification.listen", "messaging.read",
+            "clipboard.read", "location.get", "screen.capture",
+            "app.automate", "messaging.open"
+        )) {
+            assertEquals("$tool 在平衡模式下应询问", ToolApprovalPolicy.ASK, policy.getPolicy(tool))
+        }
     }
 
     @Test
     fun `default profile is balanced not full auto`() {
-        // 首次启动 / 恢复失败时不得默认全自动：写操作必须询问
+        // 首次启动 / 恢复失败时不得默认全自动：写操作与敏感读取必须询问
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.send"))
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("script.exec"))
         policy.restore(emptyMap())
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.send"))
-        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.read"))
+        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.read"))
     }
 
     @Test
@@ -40,7 +50,7 @@ class AutonomyPolicyTest {
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("phone.call"))
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("script.exec"))
         assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("file.write"))
-        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.read"))
+        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.read"))
     }
 
     @Test

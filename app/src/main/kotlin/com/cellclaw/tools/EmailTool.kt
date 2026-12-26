@@ -23,7 +23,6 @@ class EmailSendTool @Inject constructor(
         ),
         required = listOf("to", "subject", "body")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val to = params["to"]?.jsonPrimitive?.content
@@ -32,6 +31,7 @@ class EmailSendTool @Inject constructor(
             ?: return ToolResult.error("Missing 'subject' parameter")
         val body = params["body"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'body' parameter")
+        ToolInputValidator.validateEmail(to)?.let { return ToolResult.error(it) }
 
         return try {
             // Open Gmail compose with pre-filled fields

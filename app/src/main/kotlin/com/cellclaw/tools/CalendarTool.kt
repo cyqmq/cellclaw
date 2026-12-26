@@ -20,7 +20,6 @@ class CalendarQueryTool @Inject constructor(
             "limit" to ParameterProperty("integer", "Max events to return (default 20)")
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val daysAhead = params["days_ahead"]?.jsonPrimitive?.intOrNull ?: 7
@@ -97,7 +96,6 @@ class CalendarCreateTool @Inject constructor(
         ),
         required = listOf("title", "start_time")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val title = params["title"]?.jsonPrimitive?.content

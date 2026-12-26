@@ -60,22 +60,10 @@ class AgentStateTest {
         val event = AgentEvent.Error("Something went wrong")
         assertEquals("Something went wrong", event.message)
     }
-}
-
-class TaskPriorityTest {
 
     @Test
-    fun `priorities are ordered correctly`() {
-        assertTrue(TaskPriority.HIGH.ordinal < TaskPriority.NORMAL.ordinal)
-        assertTrue(TaskPriority.NORMAL.ordinal < TaskPriority.LOW.ordinal)
-    }
-
-    @Test
-    fun `task status values`() {
-        assertEquals(4, TaskStatus.values().size)
-        assertTrue(TaskStatus.values().contains(TaskStatus.PENDING))
-        assertTrue(TaskStatus.values().contains(TaskStatus.IN_PROGRESS))
-        assertTrue(TaskStatus.values().contains(TaskStatus.COMPLETED))
-        assertTrue(TaskStatus.values().contains(TaskStatus.FAILED))
+    fun `agent event assistant turn complete`() {
+        val event = AgentEvent.AssistantTurnComplete("done")
+        assertEquals("done", event.message)
     }
 }

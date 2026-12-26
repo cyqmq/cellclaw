@@ -19,7 +19,6 @@ class ContactsSearchTool @Inject constructor(
         ),
         required = listOf("query")
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val query = params["query"]?.jsonPrimitive?.content
@@ -79,7 +78,6 @@ class ContactsAddTool @Inject constructor(
         ),
         required = listOf("name", "number")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val name = params["name"]?.jsonPrimitive?.content

@@ -95,6 +95,8 @@ class ChatViewModel @Inject constructor(
         savedStateHandle.getStateFlow(KEY_PENDING_CONVERSATION, null)
 
     private var messageCounter = 0L
+    private var streamingAssistantId: Long? = null
+    private val streamingAssistantText = StringBuilder()
 
     val isListening: StateFlow<Boolean> = voiceManager.isListening
 
@@ -222,30 +224,78 @@ class ChatViewModel @Inject constructor(
             )
         }
         _thinkingText.value = null
+        streamingAssistantId = null
+        streamingAssistantText.clear()
+    }
+
+    private fun finishStreamingMessage() {
+        streamingAssistantId = null
+        streamingAssistantText.clear()
+    }
+
+    private fun appendAssistantDelta(delta: String) {
+        if (delta.isEmpty()) return
+        streamingAssistantText.append(delta)
+        val existingId = streamingAssistantId
+        if (existingId == null) {
+            messageCounter++
+            val id = messageCounter
+            streamingAssistantId = id
+            _messages.value = _messages.value + ChatMessage(
+                id = id,
+                role = "assistant",
+                content = streamingAssistantText.toString()
+            )
+        } else {
+            _messages.value = _messages.value.map { msg ->
+                if (msg.id == existingId) msg.copy(content = streamingAssistantText.toString()) else msg
+            }
+        }
     }
 
     private fun observeAgentEvents() {
         viewModelScope.launch {
             agentLoop.events.collect { event ->
                 when (event) {
-                    is AgentEvent.UserMessage -> addMessage("user", event.text)
-                    is AgentEvent.AssistantText -> addMessage("assistant", event.text)
-                    is AgentEvent.ToolCallStart -> addMessage(
-                        "tool",
-                        "正在调用「${ToolCatalog.meta(event.name).title}」…",
-                        toolName = event.name
-                    )
-                    is AgentEvent.ToolCallResult -> addMessage(
-                        "tool",
-                        if (event.result.success) "已完成" else "执行失败：${event.result.error ?: "未知错误"}",
-                        toolName = event.name
-                    )
-                    is AgentEvent.ToolCallDenied -> addMessage(
-                        "tool", "已拒绝执行",
-                        toolName = event.name
-                    )
+                    is AgentEvent.UserMessage -> {
+                        finishStreamingMessage()
+                        addMessage("user", event.text)
+                    }
+                    is AgentEvent.AssistantText -> appendAssistantDelta(event.text)
+                    is AgentEvent.AssistantTurnComplete -> {
+                        finishStreamingMessage()
+                        if (event.message.isNotBlank() && appConfig.autoSpeakResponses) {
+                            voiceManager.speak(event.message)
+                        }
+                    }
+                    is AgentEvent.ToolCallStart -> {
+                        finishStreamingMessage()
+                        addMessage(
+                            "tool",
+                            "正在调用「${ToolCatalog.meta(event.name).title}」…",
+                            toolName = event.name
+                        )
+                    }
+                    is AgentEvent.ToolCallResult -> {
+                        finishStreamingMessage()
+                        addMessage(
+                            "tool",
+                            if (event.result.success) "已完成" else "执行失败：${event.result.error ?: "未知错误"}",
+                            toolName = event.name
+                        )
+                    }
+                    is AgentEvent.ToolCallDenied -> {
+                        finishStreamingMessage()
+                        addMessage(
+                            "tool", "已拒绝执行",
+                            toolName = event.name
+                        )
+                    }
                     is AgentEvent.ThinkingText -> _thinkingText.value = event.text
-                    is AgentEvent.Error -> addMessage("error", event.message)
+                    is AgentEvent.Error -> {
+                        finishStreamingMessage()
+                        addMessage("error", event.message)
+                    }
                     is AgentEvent.HeartbeatStart -> {} // Silent — don't show in chat
                     is AgentEvent.HeartbeatComplete -> {
                         val note = event.detection.statusNote
@@ -383,7 +433,7 @@ class ChatViewModel @Inject constructor(
             append(screen.summary)
             append("\n]")
         }
-        agentLoop.submitMessage(prompt)
+        agentLoop.submitMessage(prompt, memorySource = q)
         return true
     }
 
@@ -401,7 +451,7 @@ class ChatViewModel @Inject constructor(
             append(content.take(6000))
             append("\n]")
         }
-        agentLoop.submitMessage(prompt)
+        agentLoop.submitMessage(prompt, memorySource = q)
         return true
     }
 

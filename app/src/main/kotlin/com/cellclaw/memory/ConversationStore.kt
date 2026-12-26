@@ -1,7 +1,12 @@
 package com.cellclaw.memory
 
 import android.content.Context
+import com.cellclaw.provider.ContentBlock
+import com.cellclaw.provider.Message
+import com.cellclaw.provider.Role
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,19 +29,62 @@ class ConversationStore @Inject constructor(
     @ApplicationContext context: Context
 ) {
     private val prefs = context.getSharedPreferences("cellclaw_conversations", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     @Volatile
     private var currentConversationId: String =
         prefs.getString(KEY_CURRENT, DEFAULT_ID)?.takeIf { it.isNotBlank() } ?: DEFAULT_ID
 
-    suspend fun addMessage(role: String, content: String) {
+    suspend fun addMessage(role: String, content: String, blocks: List<ContentBlock>? = null) {
+        val blocksJson = blocks
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { json.encodeToString(ListSerializer(ContentBlock.serializer()), it) }.getOrNull() }
         messageDao.insert(
             MessageEntity(
                 role = role,
                 content = content,
-                conversationId = currentConversationId
+                conversationId = currentConversationId,
+                blocksJson = blocksJson
             )
         )
+    }
+
+    /** 从持久化记录重建发给模型的上下文，保留 tool_use / tool_result 链路。 */
+    suspend fun getRecentApiMessages(limit: Int = 200): List<Message> {
+        val rows = getRecentMessages(limit)
+        val messages = mutableListOf<Message>()
+        for (row in rows) {
+            val blocks = decodeBlocks(row.blocksJson)
+            when (row.role) {
+                "user" -> {
+                    messages.add(
+                        if (blocks != null) Message(Role.USER, blocks)
+                        else Message.user(row.content)
+                    )
+                }
+                "assistant" -> {
+                    if (blocks != null) {
+                        messages.add(Message(Role.ASSISTANT, blocks))
+                    } else if (row.content.isNotBlank()) {
+                        messages.add(Message.assistant(row.content))
+                    }
+                }
+                "tool" -> {
+                    val toolResults = blocks?.filterIsInstance<ContentBlock.ToolResult>()
+                    if (!toolResults.isNullOrEmpty()) {
+                        messages.add(Message(Role.USER, toolResults))
+                    }
+                }
+            }
+        }
+        return messages
+    }
+
+    private fun decodeBlocks(raw: String?): List<ContentBlock>? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            json.decodeFromString(ListSerializer(ContentBlock.serializer()), raw)
+        }.getOrNull()
     }
 
     suspend fun getRecentMessages(

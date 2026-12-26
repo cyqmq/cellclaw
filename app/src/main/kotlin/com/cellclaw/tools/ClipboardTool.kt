@@ -13,7 +13,6 @@ class ClipboardReadTool @Inject constructor(
     override val name = "clipboard.read"
     override val description = "Read the current clipboard contents."
     override val parameters = ToolParameters()
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         return try {
@@ -42,7 +41,6 @@ class ClipboardWriteTool @Inject constructor(
         ),
         required = listOf("text")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val text = params["text"]?.jsonPrimitive?.content

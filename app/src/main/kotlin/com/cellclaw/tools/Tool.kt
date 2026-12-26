@@ -17,9 +17,6 @@ interface Tool {
     /** JSON Schema describing the tool's parameters */
     val parameters: ToolParameters
 
-    /** Whether this tool requires user approval before execution */
-    val requiresApproval: Boolean
-
     /** Execute the tool with the given parameters */
     suspend fun execute(params: JsonObject): ToolResult
 }

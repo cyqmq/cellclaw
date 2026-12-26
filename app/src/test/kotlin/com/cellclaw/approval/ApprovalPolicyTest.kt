@@ -54,7 +54,9 @@ class ApprovalPolicyTest {
         assertEquals(ToolApprovalPolicy.DENY, policy.getPolicy("phone.call"))
         assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("script.exec"))
 
-        // Read ops should still be AUTO
-        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("sms.read"))
+        // Basic read ops should still be AUTO
+        assertEquals(ToolApprovalPolicy.AUTO, policy.getPolicy("contacts.search"))
+        // Sensitive reads stay ASK under balanced profile
+        assertEquals(ToolApprovalPolicy.ASK, policy.getPolicy("sms.read"))
     }
 }

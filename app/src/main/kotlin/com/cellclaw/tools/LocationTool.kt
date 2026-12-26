@@ -23,7 +23,6 @@ class LocationTool @Inject constructor(
             "geocode" to ParameterProperty("boolean", "Include reverse-geocoded address (default true)")
         )
     )
-    override val requiresApproval = false
 
     @SuppressLint("MissingPermission")
     override suspend fun execute(params: JsonObject): ToolResult {

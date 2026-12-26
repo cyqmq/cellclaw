@@ -24,7 +24,6 @@ class SensorTool @Inject constructor(
         ),
         required = listOf("sensor")
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val sensorType = params["sensor"]?.jsonPrimitive?.content

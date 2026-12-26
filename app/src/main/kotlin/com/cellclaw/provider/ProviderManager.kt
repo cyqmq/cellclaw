@@ -66,6 +66,9 @@ class ProviderManager @Inject constructor(
         modelRepository.markActiveVerified()
     }
 
+    /** 当前默认模型配置；没有多模型记录时返回 null（旧版单供应商模式） */
+    fun activeModelConfig(): com.cellclaw.model.ModelConfig? = modelRepository.activeModel()
+
     /** 按接口格式选择 Provider 实现 */
     private fun providerFor(model: com.cellclaw.model.ModelConfig): Provider = when (model.apiFormat) {
         "anthropic" -> anthropicProvider
@@ -76,9 +79,12 @@ class ProviderManager @Inject constructor(
     /** 用模型配置（baseUrl/格式/模型 ID/密钥）配置 Provider */
     private fun configureModel(provider: Provider, model: com.cellclaw.model.ModelConfig) {
         val effective = com.cellclaw.model.ModelCompatibility.repair(model)
-        // 自定义 / 中转站（含本机 Ollama、LM Studio）允许不填 Key
+        com.cellclaw.model.BaseUrlPolicy.validate(effective.providerType, effective.baseUrl)?.let {
+            throw ProviderException(it)
+        }
+        // 自定义 / 中转站（含本机 Ollama、LM Studio）允许不填 Key；其它预设必须有可解密的 Key
         val apiKey = modelRepository.apiKeyFor(effective)
-            ?: if (effective.providerType == "custom") "" else return
+            ?: if (effective.providerType == "custom") "" else throw ProviderException("当前模型缺少 API Key，请重新填写")
         when (effective.apiFormat) {
             "anthropic" -> (provider as? AnthropicProvider)?.configure(apiKey, effective.modelId)
             "gemini" -> (provider as? GeminiProvider)?.configure(apiKey, effective.modelId)
@@ -157,13 +163,13 @@ class ProviderManager @Inject constructor(
         val apiKey = secureKeyStore.getApiKey(type) ?: return
         val configuredModel = appConfig.model
         val model = com.cellclaw.model.ModelCompatibility.resolvedModelId(type, configuredModel)
+        val openAiBaseUrl = domesticBaseUrls[type] ?: OpenAIProvider.DEFAULT_BASE_URL
+        com.cellclaw.model.BaseUrlPolicy.validate(type, openAiBaseUrl)?.let {
+            throw ProviderException(it)
+        }
         when (provider) {
             is AnthropicProvider -> provider.configure(apiKey, model)
-            is OpenAIProvider -> provider.configure(
-                apiKey,
-                model,
-                domesticBaseUrls[type] ?: OpenAIProvider.DEFAULT_BASE_URL
-            )
+            is OpenAIProvider -> provider.configure(apiKey, model, openAiBaseUrl)
             is GeminiProvider -> provider.configure(apiKey, model)
             is OpenRouterProvider -> provider.configure(apiKey, model)
         }

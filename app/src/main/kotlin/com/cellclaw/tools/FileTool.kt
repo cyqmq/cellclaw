@@ -19,7 +19,6 @@ class FileReadTool @Inject constructor(
         ),
         required = listOf("path")
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val path = params["path"]?.jsonPrimitive?.content
@@ -65,7 +64,6 @@ class FileWriteTool @Inject constructor(
         ),
         required = listOf("path", "content")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val path = params["path"]?.jsonPrimitive?.content
@@ -105,7 +103,6 @@ class FileListTool @Inject constructor(
             "recursive" to ParameterProperty("boolean", "List recursively (default false)")
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val path = params["path"]?.jsonPrimitive?.contentOrNull

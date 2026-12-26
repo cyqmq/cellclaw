@@ -2,6 +2,7 @@ package com.cellclaw.di
 
 import android.content.Context
 import androidx.room.Room
+import com.cellclaw.memory.MIGRATION_2_3
 import com.cellclaw.memory.MemoryDb
 import com.cellclaw.memory.MemoryFactDao
 import com.cellclaw.memory.MessageDao
@@ -28,7 +29,10 @@ object AppModule {
             context,
             MemoryDb::class.java,
             "cellclaw_memory"
-        ).fallbackToDestructiveMigration().build()
+        )
+            // 只做事务式结构迁移，绝不在版本升级时清空历史会话与记忆
+            .addMigrations(MIGRATION_2_3)
+            .build()
     }
 
     @Provides

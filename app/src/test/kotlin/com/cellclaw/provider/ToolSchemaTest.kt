@@ -85,4 +85,52 @@ class ToolSchemaTest {
         assertEquals(2, enumValues.size)
         assertEquals("up", enumValues[0].jsonPrimitive.content)
     }
+
+    @Test
+    fun `toOpenAIFormat with name map sanitizes names and preserves enum`() {
+        val tool = ToolApiDefinition(
+            name = "app.automate",
+            description = "Automate",
+            inputSchema = ToolParameters(
+                properties = mapOf(
+                    "action" to ParameterProperty("string", "Action", enum = listOf("tap", "type"))
+                ),
+                required = listOf("action")
+            )
+        )
+        val map = mutableMapOf<String, String>()
+        val result = ToolSchema.toOpenAIFormat(listOf(tool), map)
+        val fn = result[0].jsonObject["function"]?.jsonObject!!
+        assertEquals("app_automate", fn["name"]?.jsonPrimitive?.content)
+        assertEquals("app.automate", map["app_automate"])
+        val action = fn["parameters"]?.jsonObject?.get("properties")?.jsonObject?.get("action")?.jsonObject!!
+        assertEquals(2, action["enum"]?.jsonArray!!.size)
+    }
+
+    @Test
+    fun `toGeminiFormat uses uppercase types and sanitized declarations`() {
+        val tool = ToolApiDefinition(
+            name = "sms.send",
+            description = "Send SMS",
+            inputSchema = ToolParameters(
+                properties = mapOf(
+                    "to" to ParameterProperty("string", "Phone", enum = listOf("a", "b")),
+                    "count" to ParameterProperty("integer", "Count")
+                ),
+                required = listOf("to")
+            )
+        )
+        val map = mutableMapOf<String, String>()
+        val result = ToolSchema.toGeminiFormat(listOf(tool), map)
+        assertEquals(1, result.size)
+        val decl = result[0].jsonObject
+        assertEquals("sms_send", decl["name"]?.jsonPrimitive?.content)
+        assertEquals("sms.send", map["sms_send"])
+        val params = decl["parameters"]?.jsonObject!!
+        assertEquals("OBJECT", params["type"]?.jsonPrimitive?.content)
+        val props = params["properties"]?.jsonObject!!
+        assertEquals("STRING", props["to"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
+        assertEquals("INTEGER", props["count"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
+        assertEquals(2, props["to"]?.jsonObject?.get("enum")?.jsonArray!!.size)
+    }
 }

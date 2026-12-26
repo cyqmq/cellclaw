@@ -2,16 +2,26 @@ package com.cellclaw.provider
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 class GeminiProvider @Inject constructor() : Provider {
@@ -119,24 +129,147 @@ class GeminiProvider @Inject constructor() : Provider {
             throw ProviderException("All models unavailable. Last error: $lastError")
         }
 
-    override fun stream(request: CompletionRequest): Flow<StreamEvent> = flow {
-        // Use non-streaming fallback
-        try {
-            val response = complete(request)
-            for (block in response.content) {
-                when (block) {
-                    is ContentBlock.Text -> if (!block.thought) emit(StreamEvent.TextDelta(block.text))
-                    is ContentBlock.ToolUse -> {
-                        emit(StreamEvent.ToolUseStart(block.id, block.name))
+    override fun stream(request: CompletionRequest): Flow<StreamEvent> {
+        val payload = buildRequestBody(request)
+        val modelsToTry = mutableListOf(model)
+        for (fb in fallbackModels) if (fb != model) modelsToTry.add(fb)
+        return callbackFlow {
+            val activeCall = AtomicReference<Call?>(null)
+
+            fun attempt(index: Int) {
+                if (index >= modelsToTry.size) {
+                    trySend(StreamEvent.Error("All Gemini models unavailable"))
+                    close()
+                    return
+                }
+                val tryModel = modelsToTry[index]
+                val httpRequest = Request.Builder()
+                    .url("$API_URL/$tryModel:streamGenerateContent?alt=sse&key=$apiKey")
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val call = client.newCall(httpRequest)
+                activeCall.set(call)
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!call.isCanceled()) {
+                            trySend(StreamEvent.Error(e.message ?: "Network error"))
+                        }
+                        close()
                     }
-                    else -> {}
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { resp ->
+                            if (!resp.isSuccessful) {
+                                val errorBody = resp.body?.string().orEmpty()
+                                if ((resp.code == 404 || resp.code == 429) && index + 1 < modelsToTry.size) {
+                                    Log.w(TAG, "Model $tryModel error ${resp.code}, trying fallback for stream")
+                                    attempt(index + 1)
+                                    return
+                                }
+                                trySend(StreamEvent.Error("Gemini API error ${resp.code}: ${errorBody.take(2000)}"))
+                                close()
+                                return
+                            }
+                            try {
+                                parseStream(resp, this@callbackFlow)
+                            } catch (e: Exception) {
+                                if (!call.isCanceled()) {
+                                    trySend(StreamEvent.Error(e.message ?: "Stream parse error"))
+                                }
+                            } finally {
+                                close()
+                            }
+                        }
+                    }
+                })
+            }
+
+            attempt(0)
+            awaitClose { activeCall.get()?.cancel() }
+        }.buffer(Channel.UNLIMITED)
+    }
+
+    private fun parseStream(response: Response, scope: ProducerScope<StreamEvent>) {
+        val source = response.body?.source() ?: throw ProviderException("Empty response stream")
+        val blocks = mutableListOf<ContentBlock>()
+        var hasToolCalls = false
+        var finishReason: String? = null
+
+        while (scope.isActive) {
+            val line = source.readUtf8Line() ?: break
+            if (!line.startsWith("data:")) continue
+            val data = line.removePrefix("data:").trim()
+            if (data.isEmpty()) continue
+            if (data == "[DONE]") break
+
+            val obj = try {
+                json.parseToJsonElement(data).jsonObject
+            } catch (_: Exception) {
+                continue
+            }
+            obj["error"]?.let { err ->
+                val message = if (err is JsonObject) {
+                    err["message"]?.jsonPrimitive?.contentOrNull ?: err.toString()
+                } else err.toString()
+                scope.trySend(StreamEvent.Error("Gemini stream error: $message"))
+                return
+            }
+            val candidate = obj["candidates"]?.jsonArray?.firstOrNull()?.jsonObject ?: continue
+            val parts = candidate["content"]?.jsonObject?.get("parts")?.jsonArray
+            if (parts != null) {
+                for (partElement in parts) {
+                    val part = partElement.jsonObject
+                    val signature = part["thoughtSignature"]?.jsonPrimitive?.contentOrNull
+                    val isThought = part["thought"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val text = part["text"]?.jsonPrimitive?.contentOrNull
+                    if (text != null) {
+                        if (isThought) {
+                            if (text.isNotBlank() || signature != null) {
+                                blocks.add(ContentBlock.Text(text, thoughtSignature = signature, thought = true))
+                            }
+                        } else if (text.isNotEmpty()) {
+                            val last = blocks.lastOrNull()
+                            if (last is ContentBlock.Text && !last.thought) {
+                                blocks[blocks.lastIndex] = last.copy(
+                                    text = last.text + text,
+                                    thoughtSignature = signature ?: last.thoughtSignature
+                                )
+                            } else {
+                                blocks.add(ContentBlock.Text(text, thoughtSignature = signature))
+                            }
+                            scope.trySend(StreamEvent.TextDelta(text))
+                        }
+                    }
+                    part["functionCall"]?.jsonObject?.let { fc ->
+                        hasToolCalls = true
+                        val fcName = fc["name"]?.jsonPrimitive?.content ?: ""
+                        val toolName = toolNameMap[fcName]
+                            ?: toolNameMap.values.firstOrNull {
+                                it.endsWith(".$fcName") || it.endsWith(".${fcName.replace("_", ".")}")
+                            }
+                            ?: fcName.replace("_", ".")
+                        val args = fc["args"]?.jsonObject ?: JsonObject(emptyMap())
+                        blocks.add(ContentBlock.ToolUse(
+                            id = fcName,
+                            name = toolName,
+                            input = args,
+                            thoughtSignature = signature
+                        ))
+                        scope.trySend(StreamEvent.ToolUseStart(fcName, toolName))
+                    }
                 }
             }
-            emit(StreamEvent.Complete(response))
-        } catch (e: Exception) {
-            emit(StreamEvent.Error(e.message ?: "Unknown error"))
+            candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
         }
-    }.flowOn(Dispatchers.IO)
+
+        val stopReason = when {
+            hasToolCalls -> StopReason.TOOL_USE
+            finishReason == "MAX_TOKENS" -> StopReason.MAX_TOKENS
+            else -> StopReason.END_TURN
+        }
+        scope.trySend(StreamEvent.Complete(CompletionResponse(blocks, stopReason)))
+    }
 
     // Maps sanitized Gemini function names back to original dotted tool names
     private val toolNameMap = mutableMapOf<String, String>()
@@ -214,37 +347,7 @@ class GeminiProvider @Inject constructor() : Provider {
             if (request.tools.isNotEmpty()) {
                 putJsonArray("tools") {
                     add(buildJsonObject {
-                        putJsonArray("function_declarations") {
-                            for (tool in request.tools) {
-                                val sanitized = tool.name.replace(".", "_")
-                                toolNameMap[sanitized] = tool.name
-                                add(buildJsonObject {
-                                    put("name", sanitized)
-                                    put("description", tool.description)
-                                    putJsonObject("parameters") {
-                                        put("type", "OBJECT")
-                                        putJsonObject("properties") {
-                                            for ((key, prop) in tool.inputSchema.properties) {
-                                                putJsonObject(key) {
-                                                    put("type", prop.type.uppercase())
-                                                    put("description", prop.description)
-                                                    prop.enum?.let { enumValues ->
-                                                        putJsonArray("enum") {
-                                                            enumValues.forEach { add(it) }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (tool.inputSchema.required.isNotEmpty()) {
-                                            putJsonArray("required") {
-                                                tool.inputSchema.required.forEach { add(it) }
-                                            }
-                                        }
-                                    }
-                                })
-                            }
-                        }
+                        put("function_declarations", ToolSchema.toGeminiFormat(request.tools, toolNameMap))
                     })
                 }
             }

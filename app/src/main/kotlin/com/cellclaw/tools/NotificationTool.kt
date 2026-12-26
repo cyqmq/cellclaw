@@ -23,7 +23,6 @@ class NotificationTool @Inject constructor(
         ),
         required = listOf("title", "message")
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val title = params["title"]?.jsonPrimitive?.content

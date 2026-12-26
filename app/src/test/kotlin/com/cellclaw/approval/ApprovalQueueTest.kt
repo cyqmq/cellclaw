@@ -80,6 +80,18 @@ class ApprovalQueueTest {
     }
 
     @Test
+    fun `unanswered request auto denies after timeout`() = runTest {
+        val request = ApprovalRequest(
+            toolName = "sms.send",
+            parameters = JsonObject(emptyMap()),
+            description = "Send SMS?"
+        )
+        val result = queue.request(request)
+        assertEquals(ApprovalResult.DENIED, result)
+        assertEquals(0, queue.requests.value.size)
+    }
+
+    @Test
     fun `respondAll approves everything`() = runTest {
         val r1 = ApprovalRequest(id = "1", toolName = "a", parameters = JsonObject(emptyMap()), description = "A?")
         val r2 = ApprovalRequest(id = "2", toolName = "b", parameters = JsonObject(emptyMap()), description = "B?")

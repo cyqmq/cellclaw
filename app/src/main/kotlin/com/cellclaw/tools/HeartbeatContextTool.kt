@@ -20,7 +20,6 @@ Call with action "clear" when the task is complete."""
         ),
         required = listOf("action")
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val action = params["action"]?.jsonPrimitive?.contentOrNull

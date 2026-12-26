@@ -19,7 +19,6 @@ class SmsReadTool @Inject constructor(
             "unread_only" to ParameterProperty("boolean", "Only return unread messages")
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val limit = params["limit"]?.jsonPrimitive?.intOrNull ?: 10
@@ -79,13 +78,13 @@ class SmsSendTool @Inject constructor(
         ),
         required = listOf("to", "message")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val to = params["to"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'to' parameter")
         val message = params["message"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'message' parameter")
+        ToolInputValidator.validatePhone(to, "to")?.let { return ToolResult.error(it) }
 
         return try {
             @Suppress("DEPRECATION")

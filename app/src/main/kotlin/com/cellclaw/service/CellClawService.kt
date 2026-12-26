@@ -186,6 +186,9 @@ class CellClawService : Service() {
                 trimMessages()
                 publishChatNotification()
             }
+            is AgentEvent.AssistantTurnComplete -> {
+                pendingAssistant = null
+            }
             is AgentEvent.Error -> {
                 pendingAssistant = null
                 chatMessages.addLast(
@@ -365,22 +368,15 @@ class CellClawService : Service() {
 
         // Android 最多显示 3 个 action，按状态优先排列
         if (hasPendingApprovals) {
-            val approveIntent = PendingIntent.getBroadcast(
+            val reviewIntent = PendingIntent.getActivity(
                 this, 5,
-                Intent(this, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_APPROVE_ALL
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 },
-                PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            val denyIntent = PendingIntent.getBroadcast(
-                this, 6,
-                Intent(this, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_DENY_ALL
-                },
-                PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(0, "全部允许", approveIntent)
-            builder.addAction(0, "全部拒绝", denyIntent)
+            // 只提供「查看并确认」入口：移除盲批的「全部允许 / 全部拒绝」
+            builder.addAction(0, "查看并确认", reviewIntent)
         } else {
             builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
             if (ready) builder.addAction(0, "解释屏幕", explainIntent)

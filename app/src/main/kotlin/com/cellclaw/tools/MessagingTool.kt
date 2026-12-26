@@ -25,13 +25,15 @@ For other apps or to search by contact name: provide app and contact_name, then 
         ),
         required = listOf("app")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val app = params["app"]?.jsonPrimitive?.contentOrNull
             ?: return ToolResult.error("Missing 'app' parameter")
         val phoneNumber = params["phone_number"]?.jsonPrimitive?.contentOrNull
         val contactName = params["contact_name"]?.jsonPrimitive?.contentOrNull
+        if (!phoneNumber.isNullOrBlank()) {
+            ToolInputValidator.validatePhone(phoneNumber, "phone_number")?.let { return ToolResult.error(it) }
+        }
 
         return try {
             when (app) {
@@ -108,7 +110,6 @@ Must have a chat open in the foreground."""
             "wait_ms" to ParameterProperty("integer", "Optional delay in ms before reading (default 500)")
         )
     )
-    override val requiresApproval = false
 
     override suspend fun execute(params: JsonObject): ToolResult {
         return try {
@@ -133,7 +134,11 @@ Must have a chat open in the foreground."""
             // Parse elements into chat messages
             val elements = result["elements"]?.jsonArray ?: JsonArray(emptyList())
             val packageName = result["package"]?.jsonPrimitive?.contentOrNull ?: ""
-            val messages = parseChatMessages(elements, packageName)
+            val fallbackWidth = elements.maxOfOrNull { element ->
+                element.jsonObject["bounds"]?.jsonObject?.get("right")?.jsonPrimitive?.intOrNull ?: 0
+            }?.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+            val screenWidth = result["screen_width"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: fallbackWidth
+            val messages = parseChatMessages(elements, packageName, screenWidth)
 
             ToolResult.success(buildJsonObject {
                 put("app_package", packageName)
@@ -148,7 +153,11 @@ Must have a chat open in the foreground."""
         }
     }
 
-    private fun parseChatMessages(elements: JsonArray, packageName: String): List<JsonObject> {
+    private fun parseChatMessages(
+        elements: JsonArray,
+        packageName: String,
+        screenWidth: Int
+    ): List<JsonObject> {
         val messages = mutableListOf<JsonObject>()
 
         for (element in elements) {
@@ -167,12 +176,13 @@ Must have a chat open in the foreground."""
                 type.contains("View", ignoreCase = true)) {
 
                 val centerX = bounds?.get("centerX")?.jsonPrimitive?.intOrNull ?: 0
-                val screenWidth = 1080 // Approximate
                 val isMine = centerX > screenWidth / 2
 
                 messages.add(buildJsonObject {
                     put("text", text)
                     put("is_mine", isMine)
+                    put("center_x", centerX)
+                    put("screen_width", screenWidth)
                     if (desc.isNotEmpty()) put("description", desc)
                 })
             }
@@ -195,7 +205,6 @@ Must have a chat open in the foreground with a visible input field."""
         ),
         required = listOf("message")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val message = params["message"]?.jsonPrimitive?.contentOrNull

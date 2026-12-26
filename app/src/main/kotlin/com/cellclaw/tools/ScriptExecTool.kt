@@ -1,12 +1,21 @@
 package com.cellclaw.tools
 
+import android.content.Context
+import android.util.Log
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 
-class ScriptExecTool @Inject constructor() : Tool {
+class ScriptExecTool @Inject constructor(
+    @ApplicationContext private val context: Context
+) : Tool {
     override val name = "script.exec"
     override val description = "Execute a shell command on the device. Use with caution."
     override val parameters = ToolParameters(
@@ -16,11 +25,14 @@ class ScriptExecTool @Inject constructor() : Tool {
         ),
         required = listOf("command")
     )
-    override val requiresApproval = true
 
     override suspend fun execute(params: JsonObject): ToolResult {
         val command = params["command"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'command' parameter")
+        ScriptCommandGuard.check(command)?.let { reason ->
+            appendAudit(command, "blocked", null, reason)
+            return ToolResult.error(reason)
+        }
         val timeoutSeconds = (params["timeout_seconds"]?.jsonPrimitive?.intOrNull ?: 30)
             .coerceIn(1, 120)
 
@@ -33,6 +45,7 @@ class ScriptExecTool @Inject constructor() : Tool {
 
                     val output = process.inputStream.bufferedReader().readText()
                     val exitCode = process.waitFor()
+                    appendAudit(command, "exit=$exitCode", exitCode, null)
 
                     ToolResult.success(buildJsonObject {
                         put("exit_code", exitCode)
@@ -41,12 +54,35 @@ class ScriptExecTool @Inject constructor() : Tool {
                     })
                 }
             } catch (e: Exception) {
+                appendAudit(command, "error", null, e.message)
                 ToolResult.error("Script execution failed: ${e.message}")
             }
         }
     }
 
+    /** 本地审计日志：记录执行时间、命令与结果，不上传任何服务器。 */
+    private fun appendAudit(command: String, status: String, exitCode: Int?, detail: String?) {
+        runCatching {
+            val dir = File(context.filesDir, "audit").apply { mkdirs() }
+            val file = File(dir, "script_exec.log")
+            if (file.exists() && file.length() > MAX_AUDIT_BYTES) {
+                file.writeText("")
+            }
+            val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+            val safeCommand = command.replace("\n", " ").take(500)
+            val line = buildString {
+                append("$time | $status")
+                if (exitCode != null) append(" | exit=$exitCode")
+                if (!detail.isNullOrBlank()) append(" | ${detail.replace("\n", " ").take(200)}")
+                append(" | cmd=$safeCommand\n")
+            }
+            file.appendText(line)
+        }.onFailure { Log.w(TAG, "Audit log failed: ${it.message}") }
+    }
+
     companion object {
+        private const val TAG = "ScriptExecTool"
         private const val MAX_OUTPUT_LENGTH = 10_000
+        private const val MAX_AUDIT_BYTES = 512 * 1024L
     }
 }
