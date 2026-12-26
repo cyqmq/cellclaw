@@ -56,32 +56,7 @@ object ToolInputValidator {
     }
 }
 
-/** Shell 命令危险操作阻断（配合用户审批与本地审计日志）。 */
+/** Shell 命令策略兼容入口：实际校验委托给 allowlist + argv 化的 [ShellCommandPolicy]。 */
 object ScriptCommandGuard {
-
-    private val blockedPatterns = listOf(
-        Regex("""(?i)\bpm\s+(install|uninstall|grant|revoke|clear|disable|enable|disable-user|set-installer)\b"""),
-        Regex("""(?i)\bsettings\s+put\b"""),
-        Regex("""(?i)\b(am|cmd)\s+(start|force-stop|broadcast|instrument|package|activity)\b"""),
-        Regex("""(?i)(^|[;&|]\s*)su(\s|$)"""),
-        Regex("""(?i)\b(reboot|shutdown|poweroff|halt)\b"""),
-        Regex("""(?i)\b(rm|dd)\b.*\s+/(system|data|vendor|proc|sys|sdcard|storage)\b"""),
-        Regex("""(?i)\b(chmod|chown)\b.*\s+/(system|data|vendor|proc|sys)\b"""),
-        Regex("""(?i)\b(curl|wget|nc|netcat|socat)\b.*\|\s*(sh|bash|su)\b"""),
-        Regex("""(?i)\b(setprop|appops|svc|wipe|monkey)\b"""),
-        Regex("""(?i)\b(content)\s+(delete|update|insert)\b"""),
-        Regex("""(?i)\bmount\b.*\bremount\b"""),
-        Regex("""(?i)(^|[^2])>\s*/(system|data|vendor|proc|sys)\b"""),
-        Regex("""(?i)\b(input\s+(text|keyevent|tap|swipe))\b""")
-    )
-
-    fun check(command: String): String? {
-        val trimmed = command.trim()
-        if (trimmed.isEmpty()) return "命令不能为空"
-        if (trimmed.length > 2000) return "命令过长"
-        if (blockedPatterns.any { it.containsMatchIn(trimmed) }) {
-            return "该命令包含系统级修改或高风险操作，已被拦截；请改用应用内受控工具"
-        }
-        return null
-    }
+    fun check(command: String): String? = ShellCommandPolicy.validate(command).reason
 }

@@ -139,7 +139,7 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("notification_reply_enabled", true)
         set(value) = prefs.edit().putBoolean("notification_reply_enabled", value).apply()
 
-    /** 单次任务最多执行多少轮工具调用；默认 25，避免模型持续 tool_use 时无限循环。 */
+    /** 单次任务最多执行多少轮工具调用；默认 5，避免模型持续 tool_use 时无限循环。 */
     var maxIterations: Int
         get() {
             val stored = prefs.getInt(KEY_MAX_ITERATIONS, DEFAULT_MAX_ITERATIONS)
@@ -238,8 +238,8 @@ class AppConfig @Inject constructor(
 
     companion object {
         private const val KEY_MAX_ITERATIONS = "max_iterations"
-        private const val MIN_MAX_ITERATIONS = 5
-        const val DEFAULT_MAX_ITERATIONS = 25
-        private const val MAX_MAX_ITERATIONS = 100
+        private const val MIN_MAX_ITERATIONS = 3
+        const val DEFAULT_MAX_ITERATIONS = com.cellclaw.agent.ContextBudget.MAX_TOOL_ITERATIONS
+        private const val MAX_MAX_ITERATIONS = 50
     }
 }

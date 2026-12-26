@@ -21,24 +21,58 @@ class ContextBudgetTest {
     }
 
     @Test
-    fun `trim history drops oldest complete turns to fit budget`() {
+    fun `byte based token estimate penalizes cjk underestimation`() {
+        val ascii = "a".repeat(120)
+        val chinese = "中".repeat(120)
+        val asciiTokens = ContextBudget.estimateTokens(ascii)
+        val chineseTokens = ContextBudget.estimateTokens(chinese)
+        assertEquals(30, asciiTokens) // 120 bytes / 4
+        assertTrue("中文 token 必须显著高于 ASCII 同字符数", chineseTokens >= 150)
+        assertTrue(ContextBudget.nonAsciiPercent(chinese) == 100)
+        assertTrue(ContextBudget.nonAsciiPercent("abc中文") == 40)
+    }
+
+    @Test
+    fun `new turn always kept`() {
+        val hugeNewTurn = listOf(
+            Message.user("n".repeat(6000)),
+            Message.assistant("a".repeat(6000))
+        )
+        val history = listOf(
+            Message.user("first turn ".repeat(80)),
+            Message.assistant("first answer ".repeat(80))
+        ) + hugeNewTurn
+        val trimmed = ContextBudget.trimHistory(
+            history = history,
+            contextLength = 1000,
+            maxOutputTokens = 200
+        )
+        // 本轮超出预算也必须保留，不能丢用户问题
+        assertEquals(hugeNewTurn, trimmed.takeLast(2))
+        assertTrue(trimmed.any { it.content.firstOrNull() is ContentBlock.Text && (it.content.first() as ContentBlock.Text).text.startsWith("n") })
+    }
+
+    @Test
+    fun `first user turn is pinned and recent turns are backfilled`() {
         val history = mutableListOf<Message>()
-        repeat(10) { turn ->
-            history.add(Message.user("u$turn " + "a".repeat(120)))
+        repeat(8) { turn ->
+            history.add(Message.user("u$turn " + "x".repeat(900)))
             val call = ContentBlock.ToolUse("id$turn", "sms.read", buildJsonObject { put("x", "y") })
             history.add(Message(Role.ASSISTANT, listOf(call)))
-            history.add(Message(Role.USER, listOf(ContentBlock.ToolResult("id$turn", "r".repeat(120)))))
-            history.add(Message.assistant("a$turn " + "b".repeat(120)))
+            history.add(Message(Role.USER, listOf(ContentBlock.ToolResult("id$turn", "r".repeat(900)))))
+            history.add(Message.assistant("a$turn " + "y".repeat(900)))
         }
-        // 预算约 2048 token = 4096 字符，远小于 10 轮
-        val trimmed = ContextBudget.trimHistory(history, contextLength = 4096, maxOutputTokens = 1024)
+        val trimmed = ContextBudget.trimHistory(history, contextLength = 3600, maxOutputTokens = 200)
         assertTrue(trimmed.size < history.size)
-        // 保留的轮次从一条普通用户文本开始，且不残留被截断的 tool_result 孤儿
-        assertTrue(trimmed.isNotEmpty())
-        assertEquals(Role.USER, trimmed.first().role)
-        assertTrue(trimmed.first().content.any { it is ContentBlock.Text })
-        // 最后一条消息必须保留
+        assertEquals(history.first(), trimmed.first())
         assertEquals(history.last(), trimmed.last())
+        // 不会残留没有对应 assistant tool_use 的孤立 tool_result
+        val firstIsUserText = trimmed.first().role == Role.USER &&
+            trimmed.first().content.any { it is ContentBlock.Text }
+        assertTrue(firstIsUserText)
+        // 保留的各轮连续且从边界开始
+        val lastTurnStart = history.indexOfLast { it.role == Role.USER && it.content.any { b -> b is ContentBlock.Text } }
+        assertTrue(trimmed.contains(history[lastTurnStart]))
     }
 
     @Test
@@ -47,7 +81,12 @@ class ContextBudgetTest {
             Message.user("你好"),
             Message.assistant("你好，有什么可以帮你？")
         )
-        val trimmed = ContextBudget.trimHistory(history, contextLength = 32_000, maxOutputTokens = 4096)
+        val trimmed = ContextBudget.trimHistory(
+            history,
+            contextLength = 32_000,
+            maxOutputTokens = 4096,
+            systemPrompt = "system"
+        )
         assertEquals(history, trimmed)
     }
 }

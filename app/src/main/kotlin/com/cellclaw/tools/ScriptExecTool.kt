@@ -29,7 +29,10 @@ class ScriptExecTool @Inject constructor(
     override suspend fun execute(params: JsonObject): ToolResult {
         val command = params["command"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'command' parameter")
-        ScriptCommandGuard.check(command)?.let { reason ->
+        val validation = ShellCommandPolicy.validate(command)
+        val argv = validation.argv
+        if (validation.reason != null || argv == null) {
+            val reason = validation.reason ?: "命令不合法"
             appendAudit(command, "blocked", null, reason)
             return ToolResult.error(reason)
         }
@@ -39,7 +42,8 @@ class ScriptExecTool @Inject constructor(
         return withContext(Dispatchers.IO) {
             try {
                 withTimeout(timeoutSeconds * 1000L) {
-                    val process = ProcessBuilder("sh", "-c", command)
+                    // 直接 argv 执行，不经过 sh -c：引号、分号、$() 都只是普通参数
+                    val process = ProcessBuilder(argv)
                         .redirectErrorStream(true)
                         .start()
 

@@ -2,9 +2,13 @@ package com.cellclaw.tools
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class ToolGuardTest {
 
@@ -61,5 +65,43 @@ class ToolGuardTest {
         assertNull(ScriptCommandGuard.check("ls -la"))
         assertNull(ScriptCommandGuard.check("cat /sdcard/Download/note.txt"))
         assertNull(ScriptCommandGuard.check("getprop ro.build.version.release"))
+    }
+
+    @Test
+    fun `argv tokenizer keeps shell metacharacters literal`() {
+        val argv = ShellCommandPolicy.tokenize("""echo "a; rm -rf /" $(id)""")
+        assertEquals(listOf("echo", "a; rm -rf /", "$(id)"), argv)
+        val validation = ShellCommandPolicy.validate("""echo "a; rm -rf /" $(id)""")
+        assertNull(validation.reason)
+        assertEquals(3, validation.argv?.size)
+    }
+
+    @Test
+    fun `shell allowlist blocks shell injection and find exec`() {
+        assertNotNull(ShellCommandPolicy.validate("ls; rm -rf /sdcard").reason)
+        assertNotNull(ShellCommandPolicy.validate("ls && cat /etc/passwd").reason)
+        assertNotNull(ShellCommandPolicy.validate("rm -rf /sdcard/Download").reason)
+        assertNotNull(ShellCommandPolicy.validate("find /sdcard -name x -exec rm {} \\;").reason)
+        assertNotNull(ShellCommandPolicy.validate("sort -o /sdcard/out /sdcard/in").reason)
+        assertNotNull(ShellCommandPolicy.validate("cat 'unclosed").reason)
+    }
+
+    @Test
+    fun `fs policy blocks protected roots and path escape`() {
+        assertTrue(FsPolicy.isProtectedPath("/system/bin/sh"))
+        assertTrue(FsPolicy.isProtectedPath("/data/data/com.other/files"))
+        assertTrue(FsPolicy.isProtectedPath("/data/local/tmp/x"))
+        assertFalse(FsPolicy.isProtectedPath("/sdcard/Download/a.txt"))
+        assertTrue(FsPolicy.isWithinRoot("/storage/emulated/0", "/storage/emulated/0/a.txt"))
+        assertFalse(FsPolicy.isWithinRoot("/storage/emulated/0", "/storage/emulated/01/a.txt"))
+
+        val root = java.nio.file.Files.createTempDirectory("cellclaw-fs").toFile()
+        try {
+            assertNull(FsPolicy.validateWrite(File(root, "ok.txt"), listOf(root)))
+            assertNotNull(FsPolicy.validateWrite(File(root, "../escape.txt"), listOf(root)))
+            assertNotNull(FsPolicy.validateRead(File(root, "ok.txt"), listOf(File(root, "nested"))))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

@@ -8,7 +8,7 @@ import com.cellclaw.scheduler.ScheduledTaskEntity
 
 @Database(
     entities = [MessageEntity::class, MemoryFactEntity::class, ScheduledTaskEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MemoryDb : RoomDatabase() {
@@ -35,6 +35,19 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/**
+ * v3 → v4：长期记忆增加来源与钉住标记。
+ * 旧数据来源未知，按 fail-closed 记为 INFERRED，不自动注入提示词，只可 recall。
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE memory_facts ADD COLUMN provenance TEXT NOT NULL DEFAULT 'INFERRED'")
+        db.execSQL("ALTER TABLE memory_facts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+val MEMORY_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3, MIGRATION_3_4)
+
 @Entity(tableName = "memory_facts")
 data class MemoryFactEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -43,7 +56,10 @@ data class MemoryFactEntity(
     @ColumnInfo(name = "category") val category: String = "general",
     @ColumnInfo(name = "confidence") val confidence: Float = 1.0f,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
-    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
+    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+    /** USER_STATED / INFERRED / DAILY_SUMMARY；默认 fail-closed 为 INFERRED */
+    @ColumnInfo(name = "provenance") val provenance: String = MemoryProvenance.INFERRED.name,
+    @ColumnInfo(name = "pinned") val pinned: Boolean = false
 )
 
 @Dao
@@ -80,6 +96,13 @@ interface MemoryFactDao {
 
     @Query("SELECT * FROM memory_facts ORDER BY updated_at DESC")
     suspend fun getAll(): List<MemoryFactEntity>
+
+    /** 只注入用户亲口说过或明确钉住的事实；推断与每日摘要绝不自动注入 */
+    @Query("SELECT * FROM memory_facts WHERE provenance = 'USER_STATED' OR pinned = 1 ORDER BY pinned DESC, updated_at DESC LIMIT :limit")
+    suspend fun getInjectable(limit: Int = 40): List<MemoryFactEntity>
+
+    @Query("UPDATE memory_facts SET pinned = :pinned, updated_at = :updatedAt WHERE id = :id")
+    suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long = System.currentTimeMillis())
 
     @Query("SELECT * FROM memory_facts WHERE `key` LIKE '%' || :query || '%' OR `value` LIKE '%' || :query || '%'")
     suspend fun search(query: String): List<MemoryFactEntity>

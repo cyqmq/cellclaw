@@ -575,7 +575,7 @@ fun HubSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    for (value in listOf(15, 25, 40, 60)) {
+                    for (value in listOf(5, 10, 15, 25)) {
                         ClawPill(
                             text = "$value 步",
                             selected = maxIterations == value,

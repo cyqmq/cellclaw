@@ -109,7 +109,6 @@ class GeminiProvider @Inject constructor() : Provider {
                     if (tryModel != model) {
                         Log.w(TAG, "Model $model unavailable, fell back to $tryModel (not locking in — may be temporary rate limit)")
                     }
-                    Log.d(TAG, "Raw response (truncated): ${respBody.take(6000)}")
                     return@withContext parseResponse(json.parseToJsonElement(respBody).jsonObject)
                 }
 

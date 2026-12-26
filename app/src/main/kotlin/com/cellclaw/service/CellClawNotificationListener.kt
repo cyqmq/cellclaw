@@ -1,10 +1,12 @@
 package com.cellclaw.service
 
+import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.cellclaw.agent.AgentLoop
 import com.cellclaw.agent.AgentState
+import com.cellclaw.security.Redaction
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -27,12 +29,28 @@ class CellClawNotificationListener : NotificationListenerService() {
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
 
+        val rawTitle = extras.getCharSequence("android.title")?.toString().orEmpty()
+        val rawText = extras.getCharSequence("android.text")?.toString().orEmpty()
+        // 跳过内容为空的 group summary，避免恢复连接时无意义触发
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 &&
+            rawTitle.isBlank() && rawText.isBlank()
+        ) return
+
+        val messagingHistory = runCatching {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                ?.mapNotNull { item ->
+                    (item as? android.os.Bundle)?.getCharSequence("text")?.toString()
+                }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+
         val captured = CapturedNotification(
             packageName = sbn.packageName,
-            title = extras.getCharSequence("android.title")?.toString() ?: "",
-            text = extras.getCharSequence("android.text")?.toString() ?: "",
+            title = Redaction.redact(rawTitle),
+            text = Redaction.redact(rawText),
             timestamp = sbn.postTime,
-            key = sbn.key
+            key = sbn.key,
+            history = messagingHistory.takeLast(5).map { Redaction.redact(it) }
         )
 
         synchronized(recentNotifications) {
@@ -52,9 +70,12 @@ class CellClawNotificationListener : NotificationListenerService() {
                 )
                 val agentLoop = entryPoint.agentLoop()
                 if (agentLoop.state.value == AgentState.IDLE) {
-                    val msg = "[Notification from ${sbn.packageName}] ${captured.title}: ${captured.text}"
-                    agentLoop.submitMessage(msg)
-                    Log.d(TAG, "Auto-submitted notification trigger: $msg")
+                    // 通知内容属于第三方 DATA，绝不按用户指令直接提交，也不写入长期记忆
+                    agentLoop.submitExternalTrigger(
+                        source = sbn.packageName,
+                        text = "${captured.title}: ${captured.text}"
+                    )
+                    Log.d(TAG, "Forwarded notification as external data: ${captured.title}")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to trigger agent from notification: ${e.message}")
@@ -82,5 +103,6 @@ data class CapturedNotification(
     val title: String,
     val text: String,
     val timestamp: Long,
-    val key: String
+    val key: String,
+    val history: List<String> = emptyList()
 )

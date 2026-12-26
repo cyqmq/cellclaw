@@ -17,7 +17,9 @@ import com.cellclaw.agent.AgentLoop
 import com.cellclaw.agent.AgentState
 import com.cellclaw.agent.HeartbeatManager
 import com.cellclaw.agent.HeartbeatState
+import com.cellclaw.agent.ToolCatalog
 import com.cellclaw.approval.ApprovalQueue
+import com.cellclaw.approval.ApprovalRequest
 import com.cellclaw.config.AppConfig
 import com.cellclaw.memory.ConversationStore
 import com.cellclaw.model.ModelRepository
@@ -217,7 +219,7 @@ class CellClawService : Service() {
 
     private data class StateSnapshot(
         val agentState: AgentState,
-        val requests: List<Any>,
+        val requests: List<ApprovalRequest>,
         val heartbeatState: HeartbeatState,
         val taskContext: String?
     )
@@ -253,7 +255,7 @@ class CellClawService : Service() {
     private fun buildCurrentNotification(statusText: String): Notification {
         val snapshot = latestSnapshot
         val state = snapshot?.agentState ?: AgentState.IDLE
-        val hasPendingApprovals = snapshot?.let { it.requests.isNotEmpty() } ?: false
+        val pendingRequests = snapshot?.requests.orEmpty()
         val ready = hasReadyModel()
         val displayText = if (state == AgentState.IDLE) {
             when {
@@ -265,10 +267,15 @@ class CellClawService : Service() {
         } else {
             statusText
         }
-        return buildNotification(displayText, state, hasPendingApprovals)
+        return buildNotification(displayText, state, pendingRequests)
     }
 
-    private fun buildNotification(text: String, state: AgentState, hasPendingApprovals: Boolean): Notification {
+    private fun buildNotification(
+        text: String,
+        state: AgentState,
+        pendingRequests: List<ApprovalRequest>
+    ): Notification {
+        val hasPendingApprovals = pendingRequests.isNotEmpty()
         val openIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
@@ -324,7 +331,22 @@ class CellClawService : Service() {
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
 
-        if (replyEnabled) {
+        val pendingSummary = if (hasPendingApprovals) {
+            val first = pendingRequests.first()
+            if (pendingRequests.size == 1) {
+                "等待确认 · ${ToolCatalog.meta(first.toolName).title}\n${first.description}"
+            } else {
+                "有 ${pendingRequests.size} 项操作等待你确认，点开逐项查看参数后再决定"
+            }
+        } else null
+
+        if (pendingSummary != null) {
+            val firstLine = pendingSummary.lineSequence().firstOrNull().orEmpty().take(80)
+            builder.setContentTitle("CellClaw · 等待你确认")
+                .setContentText(firstLine)
+                .setSubText("${pendingRequests.size} 项待确认 · 30 秒未处理自动拒绝")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(pendingSummary.take(900)))
+        } else if (replyEnabled) {
             // 通知栏提问：RemoteInput 直接回复，展开通知即可见「问 CellClaw…」输入框
             val replyIntent = PendingIntent.getBroadcast(
                 this, 3,
@@ -368,15 +390,38 @@ class CellClawService : Service() {
 
         // Android 最多显示 3 个 action，按状态优先排列
         if (hasPendingApprovals) {
-            val reviewIntent = PendingIntent.getActivity(
-                this, 5,
-                Intent(this, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            // 只提供「查看并确认」入口：移除盲批的「全部允许 / 全部拒绝」
-            builder.addAction(0, "查看并确认", reviewIntent)
+            if (pendingRequests.size == 1) {
+                // 单项审批：通知栏可直接允许/拒绝，并展示参数摘要；绝不提供盲批「全部允许」
+                val req = pendingRequests.first()
+                val approveIntent = PendingIntent.getBroadcast(
+                    this, 5,
+                    Intent(this, NotificationActionReceiver::class.java).apply {
+                        action = NotificationActionReceiver.ACTION_APPROVE_ONE
+                        putExtra(NotificationActionReceiver.EXTRA_REQUEST_ID, req.id)
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val denyIntent = PendingIntent.getBroadcast(
+                    this, 6,
+                    Intent(this, NotificationActionReceiver::class.java).apply {
+                        action = NotificationActionReceiver.ACTION_DENY_ONE
+                        putExtra(NotificationActionReceiver.EXTRA_REQUEST_ID, req.id)
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                builder.addAction(0, "拒绝", denyIntent)
+                builder.addAction(0, "允许", approveIntent)
+            } else {
+                val reviewIntent = PendingIntent.getActivity(
+                    this, 5,
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                // 多项审批必须逐项查看，通知栏只提供入口
+                builder.addAction(0, "查看并逐项确认", reviewIntent)
+            }
         } else {
             builder.addAction(0, if (isPaused) "恢复" else "暂停", toggleAction)
             if (ready) builder.addAction(0, "解释屏幕", explainIntent)

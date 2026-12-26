@@ -43,7 +43,19 @@ class NotificationActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_REPLY -> handleReply(context, intent, entryPoint)
             ACTION_SCREENSHOT_EXPLAIN -> handleScreenshotExplain(context, entryPoint)
-            // 通知栏不再提供「全部允许」：审批必须逐项查看参数后在应用内确认
+            ACTION_APPROVE_ONE -> {
+                val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                if (!requestId.isNullOrBlank()) {
+                    entryPoint.approvalQueue().respond(requestId, ApprovalResult.APPROVED)
+                }
+            }
+            ACTION_DENY_ONE -> {
+                val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                if (!requestId.isNullOrBlank()) {
+                    entryPoint.approvalQueue().respond(requestId, ApprovalResult.DENIED)
+                }
+            }
+            // 通知栏不再提供「全部允许」：审批必须逐项查看参数后再确认
             ACTION_APPROVE_ALL, ACTION_DENY_ALL -> {
                 Log.w(TAG, "Ignoring legacy bulk approval action: ${intent.action}")
             }
@@ -123,8 +135,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         private const val TAG = "NotifActionReceiver"
         const val ACTION_REPLY = "com.cellclaw.NOTIFICATION_REPLY"
         const val ACTION_SCREENSHOT_EXPLAIN = "com.cellclaw.SCREENSHOT_EXPLAIN"
+        const val ACTION_APPROVE_ONE = "com.cellclaw.APPROVE_ONE"
+        const val ACTION_DENY_ONE = "com.cellclaw.DENY_ONE"
         const val ACTION_APPROVE_ALL = "com.cellclaw.APPROVE_ALL"
         const val ACTION_DENY_ALL = "com.cellclaw.DENY_ALL"
+        const val EXTRA_REQUEST_ID = "request_id"
         const val KEY_REPLY = "key_reply_text"
         const val EXPLAIN_NOTIFICATION_ID = 100
     }

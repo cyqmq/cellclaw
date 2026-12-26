@@ -27,6 +27,7 @@ class FileReadTool @Inject constructor(
 
         return try {
             val file = resolvePath(path)
+            FsPolicy.validateRead(file, readRoots()).let { if (it != null) return ToolResult.error(it) }
             if (!file.exists()) return ToolResult.error("File not found: $path")
             if (!file.canRead()) return ToolResult.error("Cannot read file: $path")
             if (file.length() > 10 * 1024 * 1024) return ToolResult.error("File too large (>10MB)")
@@ -48,6 +49,14 @@ class FileReadTool @Inject constructor(
     private fun resolvePath(path: String): File {
         return if (path.startsWith("/")) File(path)
         else File(context.filesDir, path)
+    }
+
+    private fun readRoots(): List<File> = buildList {
+        add(context.filesDir)
+        add(context.cacheDir)
+        context.getExternalFilesDir(null)?.let { add(it) }
+        add(File("/sdcard"))
+        add(Environment.getExternalStorageDirectory())
     }
 }
 
@@ -75,6 +84,7 @@ class FileWriteTool @Inject constructor(
         return try {
             val file = if (path.startsWith("/")) File(path)
             else File(context.filesDir, path)
+            FsPolicy.validateWrite(file, writeRoots()).let { if (it != null) return ToolResult.error(it) }
 
             file.parentFile?.mkdirs()
 
@@ -89,6 +99,12 @@ class FileWriteTool @Inject constructor(
         } catch (e: Exception) {
             ToolResult.error("Failed to write file: ${e.message}")
         }
+    }
+
+    private fun writeRoots(): List<File> = buildList {
+        add(context.filesDir)
+        add(File("/sdcard"))
+        add(Environment.getExternalStorageDirectory())
     }
 }
 
@@ -114,6 +130,14 @@ class FileListTool @Inject constructor(
             } else {
                 context.filesDir
             }
+            val roots = buildList {
+                add(context.filesDir)
+                add(context.cacheDir)
+                context.getExternalFilesDir(null)?.let { add(it) }
+                add(File("/sdcard"))
+                add(Environment.getExternalStorageDirectory())
+            }
+            FsPolicy.validateRead(dir, roots).let { if (it != null) return ToolResult.error(it) }
 
             if (!dir.exists()) return ToolResult.error("Directory not found: $path")
             if (!dir.isDirectory) return ToolResult.error("Not a directory: $path")

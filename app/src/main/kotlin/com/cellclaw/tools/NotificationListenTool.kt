@@ -1,5 +1,6 @@
 package com.cellclaw.tools
 
+import com.cellclaw.security.Redaction
 import com.cellclaw.service.CellClawNotificationListener
 import kotlinx.serialization.json.*
 import javax.inject.Inject
@@ -61,9 +62,14 @@ Actions:
                 for (n in filtered) {
                     add(buildJsonObject {
                         put("package", n.packageName)
-                        put("title", n.title)
-                        put("text", n.text)
+                        put("title", Redaction.redact(n.title))
+                        put("text", Redaction.redact(n.text))
                         put("timestamp", n.timestamp)
+                        if (n.history.isNotEmpty()) {
+                            putJsonArray("history") {
+                                n.history.forEach { add(Redaction.redact(it)) }
+                            }
+                        }
                     })
                 }
             }
