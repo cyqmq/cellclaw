@@ -96,9 +96,9 @@ fun ModelSettingsScreen(
                 ) {
                     ClawEmptyState(
                         icon = Icons.Rounded.Memory,
-                        title = "还没有模型",
-                        message = "添加一个模型并测试连接后，就可以在聊天页使用。",
-                        actionLabel = "添加模型",
+                        title = "还没有连接模型",
+                        message = "连接一个 AI 模型后就能开始聊天。Key 只保存在这台手机上，费用直接付给服务商。",
+                        actionLabel = "连接模型",
                         onAction = onAddModel
                     )
                 }

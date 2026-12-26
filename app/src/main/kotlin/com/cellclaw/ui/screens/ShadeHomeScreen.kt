@@ -76,6 +76,7 @@ fun ShadeHomeScreen(
     onOpenSettingsTab: () -> Unit,
     onOpenFullSettings: () -> Unit = {},
     onOpenApprovals: () -> Unit = {},
+    onOpenModels: () -> Unit = {},
     bottomInset: Dp = 0.dp,
     viewModel: SettingsViewModel = hiltViewModel(),
     chatViewModel: ChatViewModel = hiltViewModel()
@@ -94,6 +95,10 @@ fun ShadeHomeScreen(
     val thinkingText by chatViewModel.thinkingText.collectAsState()
     val pendingApprovals by chatViewModel.pendingApprovals.collectAsState()
     val modelStatus by chatViewModel.modelStatus.collectAsState()
+    val models by chatViewModel.models.collectAsState()
+    // 没有任何已连接模型时（例如首次跳过配置）不把旧版默认服务商当作当前模型展示
+    val modelTagStatus = modelStatus?.takeIf { models.isNotEmpty() || (it.legacy && it.hasUsableKey) }
+    val needsModelSetup by chatViewModel.needsModelSetup.collectAsState()
 
     var hasNotificationPermission by remember { mutableStateOf(shadeHasNotificationPermission(context)) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -255,11 +260,13 @@ fun ShadeHomeScreen(
         }
     }
 
-    fun sendFromShade(text: String) {
+    fun sendFromShade(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        chatViewModel.sendMessage(trimmed)
-        notice = "已从通知栏发送给 CellClaw"
+        if (trimmed.isEmpty()) return false
+        // 没有可用模型时 sendMessage 会触发下方的「先连接一个 AI 模型」弹窗
+        val sent = chatViewModel.sendMessage(trimmed)
+        if (sent) notice = "已从通知栏发送给 CellClaw"
+        return sent
     }
 
     val darkTheme = when (themeMode) {
@@ -341,8 +348,8 @@ fun ShadeHomeScreen(
                             icon = if (assistantOnline) Icons.Rounded.Bolt else Icons.Rounded.PowerSettingsNew
                         )
                         ClawTag(
-                            text = modelStatus?.let { "${it.providerShortName} · ${it.modelId.substringAfterLast('/')}" }
-                                ?: "未选择模型",
+                            text = modelTagStatus?.let { "${it.providerShortName} · ${it.modelId.substringAfterLast('/')}" }
+                                ?: "未连接模型",
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             icon = Icons.Rounded.AutoAwesome
@@ -525,8 +532,7 @@ fun ShadeHomeScreen(
                     draft = draft,
                     onDraftChange = { draft = it },
                     onSend = {
-                        sendFromShade(draft)
-                        draft = ""
+                        if (sendFromShade(draft)) draft = ""
                     },
                     onExplainScreen = {
                         runCatching {
@@ -721,6 +727,27 @@ fun ShadeHomeScreen(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
+        }
+
+        // 没连模型时从通知栏直接发消息 → 同样弹窗引导，而不是静默失败
+        if (needsModelSetup) {
+            ClawDialog(
+                onDismissRequest = { chatViewModel.dismissModelSetupPrompt() },
+                icon = Icons.Rounded.Key,
+                title = "先连接一个 AI 模型",
+                confirmLabel = "去连接",
+                onConfirm = {
+                    chatViewModel.dismissModelSetupPrompt()
+                    onOpenModels()
+                },
+                dismissLabel = "再等等",
+                text = {
+                    Text(
+                        "发消息前需要一个 AI 模型来回答。Key 只保存在这台手机上，费用由服务商直接收取，不经过 CellClaw。",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            )
         }
     }
 }

@@ -163,7 +163,8 @@ fun AddModelScreen(
 
     fun doTestAndSave() {
         testError = null
-        if (apiKey.isBlank()) { testError = "请填写 API Token"; return }
+        // 自定义 / 中转站（含本机 Ollama、LM Studio）允许不填 Key
+        if (apiKey.isBlank() && preset.type != "custom") { testError = "请填写 API Key"; return }
         if (modelId.isBlank()) { testError = "请先选择或填写模型 ID"; return }
         if (baseUrl.isBlank()) { testError = "请填写 API 地址"; return }
         if (mismatchReason != null) { testError = mismatchReason; return }
@@ -262,13 +263,19 @@ fun AddModelScreen(
                     }
                 }
 
-                // ── 2. API Token ─────────────────────────────────────────
+                // ── 2. API Key ───────────────────────────────────────────
+                val keyOptional = preset.type == "custom"
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text("API Token *") },
+                    label = { Text(if (keyOptional) "API Key（选填）" else "API Key *") },
                     placeholder = { Text(keyPlaceholder(preset.type)) },
-                    supportingText = { Text("必填 · 仅保存在本机，使用 Android Keystore 加密") },
+                    supportingText = {
+                        Text(
+                            if (keyOptional) "本机模型可不填 · Key 只保存在这台手机上"
+                            else "必填 · 只保存在这台手机上，不上传服务器"
+                        )
+                    },
                     leadingIcon = {
                         Icon(Icons.Rounded.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     },
@@ -276,7 +283,7 @@ fun AddModelScreen(
                         IconButton(onClick = { showKey = !showKey }) {
                             Icon(
                                 if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (showKey) "隐藏 Token" else "显示 Token"
+                                contentDescription = if (showKey) "隐藏 Key" else "显示 Key"
                             )
                         }
                     },
@@ -305,7 +312,8 @@ fun AddModelScreen(
                     supportingText = {
                         Text(
                             mismatchReason
-                                ?: "必填 · 不确定时点下方「拉取模型列表」自动获取"
+                                ?: if (preset.type == "custom") "必填 · 填接口里的模型名，如 deepseek-chat"
+                                else "必填 · 不确定时点下方「拉取模型列表」自动获取"
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -315,7 +323,7 @@ fun AddModelScreen(
                 )
                 if (mismatchReason != null && suggestedPreset != null) {
                     ClawTonalButton(
-                        text = "改用「${suggestedPreset.displayName}」并重新填写 Token",
+                        text = "改用「${suggestedPreset.displayName}」并重新填写 Key",
                         onClick = { switchToSuggestedPreset(suggestedPreset) },
                         icon = Icons.Rounded.SwapHoriz,
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -327,7 +335,7 @@ fun AddModelScreen(
                     text = if (fetching) "拉取中..." else "从服务商拉取模型列表",
                     onClick = {
                         if (baseUrl.isBlank()) { fetchError = "请先填写 API 地址"; return@ClawTonalButton }
-                        if (apiKey.isBlank()) { fetchError = "请先填写 API Token"; return@ClawTonalButton }
+                        if (apiKey.isBlank() && preset.type != "custom") { fetchError = "请先填写 API Key"; return@ClawTonalButton }
                         fetching = true
                         fetchError = null
                         scope.launch {
@@ -336,7 +344,7 @@ fun AddModelScreen(
                             result.fold(
                                 onSuccess = { list ->
                                     if (list.isEmpty()) {
-                                        fetchError = "未拉取到模型，请检查 API 地址与 Token，或手动填写模型 ID"
+                                        fetchError = "没拉到模型，请检查 API 地址与 Key，或直接手动填写模型 ID"
                                     } else {
                                         fetchedModels = list
                                         showModelPicker = true
@@ -825,6 +833,8 @@ private fun keyPlaceholder(providerType: String): String = when (providerType) {
     "openai" -> "sk-...（在 platform.openai.com 创建）"
     "gemini" -> "在 aistudio.google.com 创建"
     "openrouter" -> "sk-or-...（在 openrouter.ai 创建）"
+    "siliconflow" -> "sk-...（在 cloud.siliconflow.cn 创建）"
+    "custom" -> "中转站或服务商给的 Key；本机模型可留空"
     else -> "粘贴你的 API Key"
 }
 
@@ -841,5 +851,7 @@ private fun modelExample(providerType: String): String = when (providerType) {
     "openai" -> "如 gpt-5.2"
     "gemini" -> "如 gemini-2.5-flash"
     "openrouter" -> "如 google/gemini-2.5-flash"
+    "siliconflow" -> "如 deepseek-ai/DeepSeek-V3"
+    "custom" -> "如 deepseek-chat、gpt-4o-mini、qwen2.5"
     else -> "模型 ID（以服务商文档为准）"
 }

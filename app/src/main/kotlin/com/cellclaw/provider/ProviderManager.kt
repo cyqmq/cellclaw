@@ -32,7 +32,8 @@ class ProviderManager @Inject constructor(
         "doubao" to "https://ark.cn-beijing.volces.com/api/v3",
         "minimax" to "https://api.minimax.chat/v1",
         "stepfun" to "https://api.stepfun.com/v1",
-        "ernie" to "https://qianfan.baidubce.com/v2"
+        "ernie" to "https://qianfan.baidubce.com/v2",
+        "siliconflow" to "https://api.siliconflow.cn/v1"
     )
 
     private val providers = buildMap {
@@ -75,7 +76,9 @@ class ProviderManager @Inject constructor(
     /** 用模型配置（baseUrl/格式/模型 ID/密钥）配置 Provider */
     private fun configureModel(provider: Provider, model: com.cellclaw.model.ModelConfig) {
         val effective = com.cellclaw.model.ModelCompatibility.repair(model)
-        val apiKey = modelRepository.apiKeyFor(effective) ?: return
+        // 自定义 / 中转站（含本机 Ollama、LM Studio）允许不填 Key
+        val apiKey = modelRepository.apiKeyFor(effective)
+            ?: if (effective.providerType == "custom") "" else return
         when (effective.apiFormat) {
             "anthropic" -> (provider as? AnthropicProvider)?.configure(apiKey, effective.modelId)
             "gemini" -> (provider as? GeminiProvider)?.configure(apiKey, effective.modelId)
@@ -131,7 +134,10 @@ class ProviderManager @Inject constructor(
             models = listOf("step-2-16k", "step-1-8k", "step-1-32k")),
         ProviderInfo("ernie", "百度文心 (千帆)", "ernie-4.0-8k",
             secureKeyStore.hasApiKey("ernie"),
-            models = listOf("ernie-4.0-8k", "ernie-4.0-turbo-8k", "ernie-3.5-8k", "ernie-speed-8k"))
+            models = listOf("ernie-4.0-8k", "ernie-4.0-turbo-8k", "ernie-3.5-8k", "ernie-speed-8k")),
+        ProviderInfo("siliconflow", "硅基流动 SiliconFlow", "deepseek-ai/DeepSeek-V3",
+            secureKeyStore.hasApiKey("siliconflow"),
+            models = listOf("deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct", "THUDM/glm-4-9b-chat"))
     )
 
     /** Check if a provider has an API key configured */

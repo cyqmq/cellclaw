@@ -93,6 +93,7 @@ fun HomeShell(
                 onOpenSettingsTab = { tab = HomeTab.Settings },
                 onOpenFullSettings = onOpenFullSettings,
                 onOpenApprovals = onOpenApprovals,
+                onOpenModels = onOpenModels,
                 bottomInset = contentInset,
                 viewModel = settingsViewModel,
                 chatViewModel = chatViewModel

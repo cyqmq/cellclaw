@@ -33,13 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -47,18 +47,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cellclaw.R
-import com.cellclaw.provider.ProviderInfo
+import com.cellclaw.model.ProviderPreset
+import com.cellclaw.model.ProviderPresets
 import com.cellclaw.ui.components.*
 import com.cellclaw.ui.theme.ClawAccents
 import com.cellclaw.ui.viewmodel.SetupViewModel
 
 /**
  * 首次引导 · Bloom 版
- * 1) 连接模型：渐变 Hero + 展开式服务商选择 + 密钥输入
+ * 1) 连接模型（可跳过，先进去看界面；自定义 / 中转站入口就在列表里）
  * 2) 选择使用方式：仅应用内 / 全场景助手（推荐），按需授权
  * 3) 悬浮球 3 步演示
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(
     onComplete: () -> Unit,
@@ -66,13 +67,13 @@ fun SetupScreen(
     viewModel: SetupViewModel = hiltViewModel()
 ) {
     val selectedProvider by viewModel.selectedProvider.collectAsState()
-    val providerInfo = viewModel.availableProviders.find { it.type == selectedProvider }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var apiKey by rememberSaveable { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
-    var providerMenuExpanded by remember { mutableStateOf(false) }
+    var baseUrl by rememberSaveable { mutableStateOf("") }
+    var modelId by rememberSaveable { mutableStateOf("") }
     var currentStep by rememberSaveable { mutableIntStateOf(0) }
     var selectedMode by rememberSaveable { mutableStateOf("") }
     var awaitingOverlayGrant by rememberSaveable { mutableStateOf(false) }
@@ -158,7 +159,7 @@ fun SetupScreen(
                 )
                 if (currentStep < 2) {
                     ClawTag(
-                        text = "步骤 ${currentStep + 1} / 2",
+                        text = "${currentStep + 1} / 2",
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -217,23 +218,43 @@ fun SetupScreen(
             when (currentStep) {
                 0 -> ConnectModelStep(
                     selectedProvider = selectedProvider,
-                    providerName = providerInfo?.displayName ?: selectedProvider,
-                    defaultModel = providerInfo?.defaultModel ?: "",
-                    providers = viewModel.availableProviders,
-                    providerMenuExpanded = providerMenuExpanded,
-                    onToggleMenu = { providerMenuExpanded = !providerMenuExpanded },
-                    onSelectProvider = { type ->
-                        viewModel.selectProvider(type)
-                        apiKey = ""
-                        providerMenuExpanded = false
-                    },
+                    providers = ProviderPresets.all,
                     apiKey = apiKey,
                     onApiKeyChange = { apiKey = it },
                     showApiKey = showApiKey,
                     onToggleShowKey = { showApiKey = !showApiKey },
+                    baseUrl = baseUrl,
+                    onBaseUrlChange = { baseUrl = it },
+                    modelId = modelId,
+                    onModelIdChange = { modelId = it },
+                    onSelectProvider = { type ->
+                        viewModel.selectProvider(type)
+                        apiKey = ""
+                        baseUrl = ""
+                        modelId = ""
+                        showApiKey = false
+                    },
+                    onOpenConsole = { url ->
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
                     onContinue = {
-                        viewModel.saveApiKey(selectedProvider, apiKey.trim())
+                        viewModel.saveInitialModel(
+                            providerType = selectedProvider,
+                            apiKey = apiKey,
+                            baseUrl = baseUrl,
+                            modelId = modelId
+                        )
                         currentStep = 1
+                    },
+                    onSkip = {
+                        // 暂不配置 Key：直接进入应用，发消息前再引导连接
+                        viewModel.markOverlayDemoSeen()
+                        onComplete()
                     }
                 )
 
@@ -290,7 +311,7 @@ fun SetupScreen(
 
                 else -> OverlayDemoStep(
                     localizedHint = if (!accessibilityGranted || !notifListenerGranted) {
-                        "无障碍或通知读取现在没开也没关系，之后可以在「设置 → 设备能力」里随时补齐。"
+                        "读屏和读取通知还没开，不影响用悬浮球；以后在「设置 → 设备能力」里随时能开。"
                     } else null,
                     onFinish = {
                         viewModel.markOverlayDemoSeen()
@@ -306,234 +327,240 @@ fun SetupScreen(
 
 /* ─────────────────────────── 步骤 1：连接模型 ─────────────────────────── */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectModelStep(
     selectedProvider: String,
-    providerName: String,
-    defaultModel: String,
-    providers: List<ProviderInfo>,
-    providerMenuExpanded: Boolean,
-    onToggleMenu: () -> Unit,
-    onSelectProvider: (String) -> Unit,
+    providers: List<ProviderPreset>,
     apiKey: String,
     onApiKeyChange: (String) -> Unit,
     showApiKey: Boolean,
     onToggleShowKey: () -> Unit,
-    onContinue: () -> Unit
+    baseUrl: String,
+    onBaseUrlChange: (String) -> Unit,
+    modelId: String,
+    onModelIdChange: (String) -> Unit,
+    onSelectProvider: (String) -> Unit,
+    onOpenConsole: (String) -> Unit,
+    onContinue: () -> Unit,
+    onSkip: () -> Unit
 ) {
-    Column(modifier = Modifier.padding(top = 6.dp)) {
-        Text(
-            "连接 AI 模型",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "填入你的 API 密钥即可开始。模型和密钥只保存在这台设备上。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    val preset = providers.find { it.type == selectedProvider } ?: providers.last()
+    val isCustom = preset.type == "custom"
+    val trimmedKey = apiKey.trim()
+    val httpOk = baseUrl.trim().let { it.startsWith("http://") || it.startsWith("https://") }
+    val canContinue = if (isCustom) httpOk && modelId.trim().isNotBlank() else trimmedKey.length >= 8
+    val hint: String? = when {
+        !isCustom && trimmedKey.isNotEmpty() && trimmedKey.length < 8 -> "Key 好像没粘贴完整，再检查一下。"
+        isCustom && baseUrl.isNotBlank() && !httpOk -> "接口地址要以 http:// 或 https:// 开头。"
+        else -> null
     }
 
-    // 当前服务商 Hero 卡，点击展开/收起列表
-    ClawHeroCard(
-        modifier = Modifier.fillMaxWidth(),
-        gradient = ClawAccents.gradientHero,
-        shape = RoundedCornerShape(30.dp),
-        onClick = onToggleMenu,
-        contentPadding = PaddingValues(18.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.92f)) {
-                Box(Modifier.padding(6.dp)) {
-                    ModelAvatar(
-                        providerType = selectedProvider,
-                        fallbackText = providerName,
-                        size = 46.dp
-                    )
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "当前服务商",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.82f)
-                )
-                Text(
-                    providerName,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (defaultModel.isNotBlank()) {
-                    Text(
-                        "默认模型 · $defaultModel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.86f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.22f),
-                contentColor = Color.White
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (providerMenuExpanded) "收起" else "更换",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
-                    )
-                    Icon(
-                        if (providerMenuExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            Text(
+                "连接你的 AI",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "用你自己的 API Key。费用由服务商直接收取，不经过 CellClaw。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-    }
 
-    AnimatedVisibility(
-        visible = providerMenuExpanded,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut()
-    ) {
-        ClawCard(
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 300.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                for (provider in providers) {
-                    val isSelected = provider.type == selectedProvider
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                else Color.Transparent
-                            )
-                            .clawPressable(onClick = { onSelectProvider(provider.type) })
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
+        // ── 服务商选择 ─────────────────────────────────────────────
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "服务商",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isCustom && preset.consoleUrl.isNotBlank()) {
+                    TextButton(
+                        onClick = { onOpenConsole(preset.consoleUrl) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        ModelAvatar(
-                            providerType = provider.type,
-                            fallbackText = provider.displayName,
-                            size = 36.dp
-                        )
-                        Spacer(Modifier.width(11.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                provider.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                "去${preset.shortName}官网拿 Key",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                provider.defaultModel.ifBlank { "自定义模型" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isSelected) {
+                            Spacer(Modifier.width(2.dp))
                             Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = "已选择",
+                                Icons.Rounded.OpenInNew,
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
                 }
-                Text(
-                    "还有更多服务商可在「设置 → 模型」中添加",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                )
             }
-        }
-    }
-
-    ClawCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Text(
-            "API 密钥",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = onApiKeyChange,
-            label = { Text("$providerName API 密钥") },
-            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-            trailingIcon = {
-                IconButton(onClick = onToggleShowKey) {
-                    Icon(
-                        if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = if (showApiKey) "隐藏密钥" else "显示密钥"
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (p in providers) {
+                    ClawPill(
+                        text = p.shortName,
+                        selected = p.type == preset.type,
+                        onClick = { onSelectProvider(p.type) }
                     )
                 }
-            },
-            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.Top) {
-            ClawIconBadge(
-                icon = Icons.Rounded.Lock,
-                tint = MaterialTheme.colorScheme.secondary,
-                container = MaterialTheme.colorScheme.secondaryContainer,
-                size = 30.dp,
-                iconSize = 15.dp
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "密钥由系统 Keystore 加密保存，不会随聊天或备份导出。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "完成后可随时测试连接；若服务商与模型不匹配，CellClaw 会阻止保存并提示切换。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                )
             }
+            Text(
+                when {
+                    isCustom -> "接入任何 OpenAI 兼容接口：第三方中转站、公司网关，或本机的 Ollama、LM Studio。"
+                    preset.defaultModel.isNotBlank() -> "默认使用 ${preset.defaultModel}，进去后可以在「我的模型」里换。"
+                    else -> ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // ── 凭据填写 ───────────────────────────────────────────────
+        ClawCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            if (isCustom) {
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = onBaseUrlChange,
+                    label = { Text("接口地址") },
+                    placeholder = { Text("https://api.example.com/v1") },
+                    leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                    supportingText = { Text("以服务商文档为准，通常以 /v1 结尾") },
+                    shape = RoundedCornerShape(20.dp),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = modelId,
+                    onValueChange = onModelIdChange,
+                    label = { Text("模型 ID") },
+                    placeholder = { Text("例如 deepseek-chat、gpt-4o-mini、qwen2.5") },
+                    leadingIcon = { Icon(Icons.Rounded.SmartToy, contentDescription = null) },
+                    shape = RoundedCornerShape(20.dp),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = onApiKeyChange,
+                label = { Text(if (isCustom) "API Key（选填）" else "API Key") },
+                placeholder = {
+                    Text(if (isCustom) "接口需要鉴权时再填，本机模型可留空" else "粘贴你的 ${preset.shortName} API Key")
+                },
+                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                trailingIcon = {
+                    IconButton(onClick = onToggleShowKey) {
+                        Icon(
+                            if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showApiKey) "隐藏 Key" else "显示 Key"
+                        )
+                    }
+                },
+                supportingText = {
+                    Text(if (isCustom) "只保存在这台手机上；不填就不会发出鉴权信息" else "只保存在这台手机上")
+                },
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                shape = RoundedCornerShape(20.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // ── 信任说明 ───────────────────────────────────────────────
+        ClawCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            TrustRow(
+                icon = Icons.Rounded.Lock,
+                title = "Key 只存在这台手机上",
+                body = "系统加密保存，不上传 CellClaw 服务器，也不会随备份或聊天内容导出。"
+            )
+            Spacer(Modifier.height(10.dp))
+            TrustRow(
+                icon = Icons.Rounded.ReceiptLong,
+                title = "费用直接付给服务商",
+                body = "按服务商官方价格计费，CellClaw 不代收、不抽成，也没有自己的服务器中转你的对话。"
+            )
+        }
+
+        if (hint != null) {
+            Text(
+                hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        ClawPrimaryButton(
+            text = "下一步：选择使用方式",
+            onClick = onContinue,
+            enabled = canContinue,
+            icon = Icons.Rounded.ArrowForward,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        ClawTonalButton(
+            text = "先逛逛，暂不配置",
+            onClick = onSkip,
+            icon = Icons.Rounded.Explore,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            "不填 Key 也能先看界面和设置；真正要发消息时，会再提醒你回来连接。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun TrustRow(icon: ImageVector, title: String, body: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        ClawIconBadge(
+            icon = icon,
+            tint = MaterialTheme.colorScheme.secondary,
+            container = MaterialTheme.colorScheme.secondaryContainer,
+            size = 34.dp,
+            iconSize = 17.dp
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
-
-    ClawPrimaryButton(
-        text = "下一步：选择使用方式",
-        onClick = onContinue,
-        enabled = apiKey.trim().length >= 8,
-        icon = Icons.Rounded.ArrowForward,
-        modifier = Modifier.fillMaxWidth()
-    )
 }
 
 /* ─────────────────────────── 步骤 2：使用方式 ─────────────────────────── */
@@ -554,148 +581,150 @@ private fun ModeStep(
     onStartInApp: () -> Unit,
     onBack: () -> Unit
 ) {
-    Column(modifier = Modifier.padding(top = 6.dp)) {
-        Text(
-            "怎么使用 CellClaw？",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onBackground
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(top = 2.dp)) {
+            Text(
+                "你打算怎么用？",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "先选一种，之后在设置里随时能改，不用一次把所有权限都给完。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        ModeCard(
+            selected = selectedMode == "inapp",
+            title = "只在 CellClaw 里聊天",
+            subtitle = "打开应用就能用。不申请悬浮球、读屏和通知权限，最省心。",
+            icon = Icons.Rounded.Chat,
+            tint = MaterialTheme.colorScheme.primary,
+            container = MaterialTheme.colorScheme.primaryContainer,
+            onClick = { onSelectMode("inapp") }
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "先选一种，之后在设置里随时可改，不必一次把所有权限都给完。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+        ModeCard(
+            selected = selectedMode == "full",
+            title = "全局助手",
+            badge = "推荐",
+            subtitle = "在别的应用里点悬浮球就能问，下拉通知栏也能直接发消息。\n先开悬浮球即可，读屏和通知权限用到再给。",
+            icon = Icons.Rounded.AutoAwesome,
+            tint = MaterialTheme.colorScheme.tertiary,
+            container = MaterialTheme.colorScheme.tertiaryContainer,
+            onClick = { onSelectMode("full") }
         )
-    }
 
-    ModeCard(
-        selected = selectedMode == "inapp",
-        title = "仅应用内使用",
-        subtitle = "只做基础聊天：打开 CellClaw 就能用。不申请显示在其他应用上层、无障碍和通知读取权限。",
-        icon = Icons.Rounded.Chat,
-        tint = MaterialTheme.colorScheme.primary,
-        container = MaterialTheme.colorScheme.primaryContainer,
-        onClick = { onSelectMode("inapp") }
-    )
-
-    ModeCard(
-        selected = selectedMode == "full",
-        title = "全场景助手",
-        badge = "推荐",
-        subtitle = "不离开当前应用，点悬浮球直接问；通知栏随时唤起，看完即走。\n只需要先授权悬浮球（显示在其他应用上层）；识屏与通知读取可按需开启。",
-        icon = Icons.Rounded.AutoAwesome,
-        tint = MaterialTheme.colorScheme.tertiary,
-        container = MaterialTheme.colorScheme.tertiaryContainer,
-        onClick = { onSelectMode("full") }
-    )
-
-    AnimatedVisibility(
-        visible = selectedMode == "full",
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut()
-    ) {
-        ClawCard(
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        AnimatedVisibility(
+            visible = selectedMode == "full",
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "全场景授权",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                ClawTag(
-                    text = "按需开启",
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            PermissionLine(
-                icon = Icons.Rounded.PictureInPictureAlt,
-                title = "悬浮球（必需）",
-                description = "在任意应用上层显示悬浮球，点开就是迷你工作台",
-                granted = overlayGranted,
-                actionLabel = "去授权",
-                onClick = onOpenOverlaySettings
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ClawCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "需要的权限",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ClawTag(
+                        text = "用到再开",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 PermissionLine(
-                    icon = Icons.Rounded.Notifications,
-                    title = "通知（推荐）",
-                    description = "通知栏常驻，直接输入问题与看回复",
-                    granted = notificationPermissionGranted,
-                    actionLabel = "允许",
-                    onClick = onRequestNotificationPermission
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    title = "悬浮球（先开这个）",
+                    description = "浮在其他应用上面，点一下就能问 CellClaw",
+                    granted = overlayGranted,
+                    actionLabel = "去开启",
+                    onClick = onOpenOverlaySettings
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    PermissionLine(
+                        icon = Icons.Rounded.Notifications,
+                        title = "通知（推荐）",
+                        description = "在通知栏固定一个输入框，下拉就能发消息",
+                        granted = notificationPermissionGranted,
+                        actionLabel = "允许",
+                        onClick = onRequestNotificationPermission
+                    )
+                }
+                PermissionLine(
+                    icon = Icons.Rounded.AccessibilityNew,
+                    title = "读取屏幕（可选）",
+                    description = "把当前屏幕文字当资料，也能帮你点按界面",
+                    granted = accessibilityGranted,
+                    actionLabel = "去开启",
+                    onClick = onOpenAccessibility
+                )
+                PermissionLine(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "读取通知（可选）",
+                    description = "早报、通知回复这类技能需要读通知内容",
+                    granted = notifListenerGranted,
+                    actionLabel = "去开启",
+                    onClick = onOpenNotificationListener
                 )
             }
-            PermissionLine(
-                icon = Icons.Rounded.AccessibilityNew,
-                title = "无障碍（识屏与自动操作）",
-                description = "读取当前屏幕文字作为资料，或帮你点按界面",
-                granted = accessibilityGranted,
-                actionLabel = "去开启",
-                onClick = onOpenAccessibility
-            )
-            PermissionLine(
-                icon = Icons.Rounded.NotificationsActive,
-                title = "通知使用权（读取通知）",
-                description = "早报、智能回复等技能会读取通知内容",
-                granted = notifListenerGranted,
-                actionLabel = "去开启",
-                onClick = onOpenNotificationListener
-            )
         }
-    }
 
-    when (selectedMode) {
-        "inapp" -> {
-            ClawPrimaryButton(
-                text = "开始使用",
-                onClick = onStartInApp,
-                icon = Icons.Rounded.RocketLaunch,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        "full" -> {
-            ClawPrimaryButton(
-                text = if (overlayGranted) "启动悬浮球并看演示" else "授权悬浮球权限后继续",
-                onClick = onStartFull,
-                icon = Icons.Rounded.PictureInPictureAlt,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (!overlayGranted) {
-                ClawTonalButton(
-                    text = "先不授权，用「仅应用内使用」进入",
+        when (selectedMode) {
+            "inapp" -> {
+                ClawPrimaryButton(
+                    text = "进入 CellClaw",
                     onClick = onStartInApp,
+                    icon = Icons.Rounded.RocketLaunch,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            Text(
-                "授权后会自动回到这里并立刻弹出悬浮球，用 3 步演示告诉你怎么用。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-            )
+            "full" -> {
+                ClawPrimaryButton(
+                    text = if (overlayGranted) "开启悬浮球并继续" else "去开启悬浮球",
+                    onClick = onStartFull,
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!overlayGranted) {
+                    ClawTonalButton(
+                        text = "先不授权，用「只在应用内」进入",
+                        onClick = onStartInApp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    "开启后回到 CellClaw 会直接弹出悬浮球，用 3 步演示告诉你怎么用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                )
+            }
+            else -> {
+                ClawPrimaryButton(
+                    text = "先选一种用法",
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
-        else -> {
-            ClawPrimaryButton(
-                text = "先选择一种使用方式",
-                onClick = {},
-                enabled = false,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
 
-    ClawTextButton(
-        text = "返回修改 API 密钥",
-        onClick = onBack,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth()
-    )
+        ClawTextButton(
+            text = "返回修改模型设置",
+            onClick = onBack,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable
@@ -703,7 +732,7 @@ private fun ModeCard(
     selected: Boolean,
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     tint: Color,
     container: Color,
     onClick: () -> Unit,
@@ -778,7 +807,7 @@ private fun ModeCard(
 
 @Composable
 private fun PermissionLine(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     description: String,
     granted: Boolean,
@@ -834,7 +863,7 @@ private fun OverlayDemoStep(
     localizedHint: String?,
     onFinish: () -> Unit
 ) {
-    Column(modifier = Modifier.padding(top = 6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ClawHeroCard(
             modifier = Modifier.fillMaxWidth(),
             gradient = ClawAccents.gradientLagoon,
@@ -858,13 +887,13 @@ private fun OverlayDemoStep(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "悬浮球已经就绪",
+                    "悬浮球已开启",
                     style = MaterialTheme.typography.headlineMedium,
                     color = Color.White
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "它就在屏幕边缘，点一下就能展开迷你工作台。",
+                    "它贴在屏幕边缘，点一下就能问 CellClaw，不用切回应用。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.9f)
                 )
@@ -876,19 +905,19 @@ private fun OverlayDemoStep(
         number = "1",
         icon = Icons.Rounded.TouchApp,
         title = "点悬浮球，直接问",
-        description = "展开迷你工作台：对话气泡、语音和文字输入都在这里，不用切回 CellClaw。"
+        description = "在任意应用里点一下，弹出输入框，打字或说话都行。"
     )
     DemoStepCard(
         number = "2",
         icon = Icons.Rounded.CenterFocusStrong,
-        title = "长按或点「识屏」提问",
-        description = "在任意应用里读取当前屏幕文字，作为资料附在你的问题后，比如「帮我总结这一页」。"
+        title = "识屏提问",
+        description = "点「识屏」会把当前屏幕上的文字作为资料一起发出去，比如「帮我总结这一页」。"
     )
     DemoStepCard(
         number = "3",
         icon = Icons.Rounded.NotificationsActive,
-        title = "通知栏随时唤起",
-        description = "下拉通知栏即可固定快捷输入，问完就收起；看完即走。"
+        title = "通知栏也能用",
+        description = "下拉通知栏就能直接发消息，问完自动收起。"
     )
 
     if (localizedHint != null) {
@@ -907,7 +936,7 @@ private fun OverlayDemoStep(
     }
 
     Text(
-        "悬浮球可以拖动、贴边隐藏；位置、透明度、大小和默认形态都能在「设置 → 悬浮球外观」里预览调整。",
+        "悬浮球可以拖动、贴边隐藏；位置、透明度和大小在「设置 → 悬浮球外观」里调。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 4.dp)
@@ -931,7 +960,7 @@ private fun OverlayDemoStep(
 @Composable
 private fun DemoStepCard(
     number: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     description: String
 ) {

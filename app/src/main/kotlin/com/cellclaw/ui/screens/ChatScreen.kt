@@ -104,6 +104,7 @@ fun ChatScreen(
     val agentState by viewModel.agentState.collectAsState()
     val pendingApprovals by viewModel.pendingApprovals.collectAsState()
     val modelStatus by viewModel.modelStatus.collectAsState()
+    val needsModelSetup by viewModel.needsModelSetup.collectAsState()
     val models by viewModel.models.collectAsState()
     val activeModelId by viewModel.activeModelId.collectAsState()
     val pendingSkillConfirm by viewModel.pendingSkillConfirm.collectAsState()
@@ -316,12 +317,14 @@ fun ChatScreen(
         val file = pendingFile
         val image = pendingImage
         if (text.isEmpty() && ctx == null && file == null && image == null) return
-        when {
+        val sent = when {
             image != null -> viewModel.sendWithImage(text, image.first, image.second)
             ctx != null -> viewModel.sendWithScreenContext(text, ctx)
             file != null -> viewModel.sendWithFile(text, file.first, file.second)
             else -> viewModel.requestSend(text)
         }
+        // 模型未连接时保留已输入的内容和附件，连好模型回来可以直接发
+        if (!sent) return
         inputText = ""
         pendingScreenContext = null
         pendingFile = null
@@ -333,6 +336,10 @@ fun ChatScreen(
 
     val isAgentRunning = agentState != "idle"
     val overlayActive = overlayEnabled && overlayGranted && overlayRunning
+    // 模型胶囊：确实有可用模型（或已配好的旧版单服务商）才显示具体模型，否则显示「连接 AI 模型」
+    val modelChipStatus = modelStatus?.takeIf { models.isNotEmpty() || (it.legacy && it.hasUsableKey) }
+    val chipNeedsFix = modelChipStatus?.needsConfig == true
+    val chipStateColor = modelChipStatus?.let { modelStatusColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
     val hasPayload = inputText.isNotBlank() || pendingScreenContext != null ||
         pendingFile != null || pendingImage != null
 
@@ -392,19 +399,18 @@ fun ChatScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1
                         )
-                        val stateColor = modelStatusColor(modelStatus)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(stateColor)
+                                    .background(chipStateColor)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = modelStatus?.let {
+                                text = modelChipStatus?.let {
                                     "${it.providerShortName} · ${it.modelId.substringAfterLast('/')} · ${modelStatusLabel(it)}"
-                                } ?: "选择模型开始对话",
+                                } ?: "还没有连接模型",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -721,16 +727,19 @@ fun ChatScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val needsConfig = modelStatus?.needsConfig == true
-                            val stateColor = modelStatusColor(modelStatus)
+                            val chipContainer = if (chipNeedsFix) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                            val chipContent = if (chipNeedsFix) MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onSurface
                             Surface(
-                                onClick = { showModelPicker = true },
+                                onClick = {
+                                    if (modelChipStatus == null) onNavigateToModels() else showModelPicker = true
+                                },
                                 shape = CircleShape,
-                                color = if (needsConfig) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = chipContainer,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (needsConfig) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                    if (chipNeedsFix) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
                                     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
                                 ),
                                 modifier = Modifier.weight(1f, fill = false)
@@ -739,42 +748,57 @@ fun ChatScreen(
                                     modifier = Modifier.padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (modelStatus != null) {
+                                    if (modelChipStatus != null) {
                                         ModelAvatar(
-                                            providerType = modelStatus!!.providerType,
-                                            fallbackText = modelStatus!!.modelId,
+                                            providerType = modelChipStatus.providerType,
+                                            fallbackText = modelChipStatus.modelId,
                                             size = 24.dp
                                         )
                                         Spacer(Modifier.width(7.dp))
-                                    }
-                                    Text(
-                                        modelStatus?.let {
-                                            "${it.providerShortName} · ${it.modelId.substringAfterLast('/')}"
-                                        } ?: "选择模型",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (needsConfig) MaterialTheme.colorScheme.onErrorContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (modelStatus != null) {
+                                        Text(
+                                            "${modelChipStatus.providerShortName} · ${modelChipStatus.modelId.substringAfterLast('/')}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = chipContent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
                                         Spacer(Modifier.width(6.dp))
                                         Box(
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .clip(CircleShape)
-                                                .background(stateColor)
+                                                .background(chipStateColor)
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                        Icon(
+                                            Icons.Rounded.ArrowDropDown,
+                                            contentDescription = "切换模型",
+                                            tint = if (chipNeedsFix) chipContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Key,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            "连接 AI 模型",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = chipContent,
+                                            maxLines = 1
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                        Icon(
+                                            Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    Spacer(Modifier.width(2.dp))
-                                    Icon(
-                                        Icons.Rounded.ArrowDropDown,
-                                        contentDescription = "切换模型",
-                                        tint = if (needsConfig) MaterialTheme.colorScheme.onErrorContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
                                 }
                             }
                             if (isListening) {
@@ -933,6 +957,26 @@ fun ChatScreen(
     }
 
     // ── 弹窗 ────────────────────────────────────────────────────────────
+
+    if (needsModelSetup) {
+        ClawDialog(
+            onDismissRequest = { viewModel.dismissModelSetupPrompt() },
+            icon = Icons.Rounded.Key,
+            title = "先连接一个 AI 模型",
+            confirmLabel = "去连接",
+            onConfirm = {
+                viewModel.dismissModelSetupPrompt()
+                onNavigateToModels()
+            },
+            dismissLabel = "再等等",
+            text = {
+                Text(
+                    "发消息前需要一个 AI 模型来回答。Key 只保存在这台手机上，费用由服务商直接收取，不经过 CellClaw。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        )
+    }
 
     if (showVoiceDisabledDialog) {
         ClawDialog(
@@ -1271,23 +1315,33 @@ fun ChatScreen(
                     }
                 }
             } else {
-                modelStatus?.let { status ->
-                    ModelPickerRow(
-                        providerType = status.providerType,
-                        fallbackText = status.modelId,
-                        title = status.modelId,
-                        subtitle = "${status.providerName} · 当前模型",
-                        selected = true,
-                        onClick = null
+                // 旧版单服务商配置：只有真的填过 Key 才值得作为「当前模型」展示
+                if (modelStatus?.let { it.legacy && it.hasUsableKey } == true) {
+                    modelStatus?.let { status ->
+                        ModelPickerRow(
+                            providerType = status.providerType,
+                            fallbackText = status.modelId,
+                            title = status.modelId,
+                            subtitle = "${status.providerName} · 当前模型",
+                            selected = true,
+                            onClick = null
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text(
+                        "还没有保存的模型配置，去「管理模型」添加后可快速切换。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                     )
-                    Spacer(Modifier.height(8.dp))
+                } else {
+                    Text(
+                        "还没有连接模型。添加一个之后，就能在这里快速切换。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
                 }
-                Text(
-                    "还没有保存的模型配置，去「管理模型」添加后可快速切换。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -1296,7 +1350,7 @@ fun ChatScreen(
             SheetActionRow(
                 icon = Icons.Rounded.Tune,
                 title = "管理模型",
-                subtitle = "添加、编辑、测试连接或删除模型",
+                subtitle = "添加、切换或删除模型",
                 onClick = {
                     showModelPicker = false
                     onNavigateToModels()
@@ -1809,36 +1863,51 @@ private fun EmptyChatState(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (overlayActive) "直接输入，或在任意应用点悬浮球唤起我。"
-            else "直接输入，问 CellClaw 任何问题。",
+            text = when {
+                modelStatus?.needsConfig == true -> "先连接一个 AI 模型，就能开始提问。"
+                overlayActive -> "直接输入，或在任意应用点悬浮球唤起我。"
+                else -> "直接输入，问 CellClaw 任何问题。"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
 
         if (modelStatus != null && modelStatus.needsConfig) {
+            // 只是还没配置（例如首次跳过）用主色引导；只有配置冲突才用错误色警示
+            val conflict = modelStatus.mismatch != null
+            val chipText = when {
+                conflict -> "模型和服务商对不上 · 去调整"
+                !modelStatus.baseUrlPresent -> "模型地址还没填 · 去补上"
+                !modelStatus.hasUsableKey -> "还没连接 AI 模型 · 去连接"
+                else -> "模型配置需要检查 · 去看看"
+            }
+            val container = if (conflict) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+            val content = if (conflict) MaterialTheme.colorScheme.onErrorContainer
+            else MaterialTheme.colorScheme.onPrimaryContainer
             Spacer(Modifier.height(14.dp))
             Surface(
                 onClick = onOpenModels,
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                color = container,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f))
+                border = BorderStroke(1.dp, content.copy(alpha = 0.25f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        Icons.Rounded.WarningAmber,
+                        if (conflict) Icons.Rounded.WarningAmber else Icons.Rounded.Key,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        tint = content,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "当前模型${modelStatus.stateLabel} · 去修复",
+                        chipText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer
+                        color = content
                     )
                 }
             }

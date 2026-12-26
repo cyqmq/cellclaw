@@ -47,7 +47,7 @@ class OpenAIProvider @Inject constructor() : Provider {
             val body = buildRequestBody(request)
             val httpRequest = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}/chat/completions")
-                .addHeader("Authorization", "Bearer $apiKey")
+                .apply { if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer $apiKey") }
                 .addHeader("Content-Type", "application/json")
                 .post(body.toRequestBody("application/json".toMediaType()))
                 .build()

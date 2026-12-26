@@ -15,17 +15,23 @@ data class ModelStatus(
     val legacy: Boolean,
     val mismatch: String? = null
 ) {
+    /** 自定义 / 中转站（含本机 Ollama、LM Studio 等）允许不填 Key */
+    val keyOptional: Boolean get() = providerType == "custom"
+
+    /** 是否已有可用的密钥（或该服务商本来就不需要 Key，例如本机模型） */
+    val hasUsableKey: Boolean get() = hasKey || keyOptional
+
     /** 配置完整且未失配（是否测试通过不影响可否发起对话） */
-    val isReady: Boolean get() = hasKey && baseUrlPresent && mismatch == null
+    val isReady: Boolean get() = hasUsableKey && baseUrlPresent && mismatch == null
 
     /** 需要用户修复的配置问题；仅「待验证」不属于错误 */
-    val needsConfig: Boolean get() = mismatch != null || !hasKey || !baseUrlPresent
+    val needsConfig: Boolean get() = mismatch != null || !hasUsableKey || !baseUrlPresent
 
     val stateLabel: String
         get() = when {
             mismatch != null -> "配置不匹配"
-            !hasKey -> "未配置密钥"
             !baseUrlPresent -> "缺少地址"
+            !hasUsableKey -> "未配置密钥"
             !tested -> "待验证"
             else -> "已连接"
         }

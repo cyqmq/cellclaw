@@ -66,6 +66,10 @@ class ChatViewModel @Inject constructor(
     private val _modelStatus = MutableStateFlow<ModelStatus?>(null)
     val modelStatus: StateFlow<ModelStatus?> = _modelStatus.asStateFlow()
 
+    /** 没有可用模型时用户尝试发消息 → 由聊天页弹出「先连接一个 AI 模型」引导 */
+    private val _needsModelSetup = MutableStateFlow(false)
+    val needsModelSetup: StateFlow<Boolean> = _needsModelSetup.asStateFlow()
+
     private val _models = MutableStateFlow(modelRepository.models())
     val models: StateFlow<List<com.cellclaw.model.ModelConfig>> = _models.asStateFlow()
 
@@ -276,16 +280,30 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun dismissModelSetupPrompt() {
+        _needsModelSetup.value = false
+    }
+
+    /** 发消息前检查：模型没连上时先弹窗引导，不把请求丢给底层报错 */
+    private fun ensureModelReady(): Boolean {
+        refreshModelStatus()
+        val ready = _modelStatus.value?.isReady == true
+        if (!ready) _needsModelSetup.value = true
+        return ready
+    }
+
     /** 发送消息前检查是否命中高风险技能，命中则先弹确认 */
-    fun requestSend(text: String) {
+    fun requestSend(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) return false
+        if (!ensureModelReady()) return false
         val skill = skillRegistry.findByTrigger(trimmed)
         if (skill != null && skill.risk == SkillRisk.HIGH) {
             _pendingSkillConfirm.value = PendingSkillRun(skill, trimmed)
         } else {
             agentLoop.submitMessage(trimmed)
         }
+        return true
     }
 
     fun sendMessage(text: String) = requestSend(text)
@@ -356,7 +374,8 @@ class ChatViewModel @Inject constructor(
         screenContextReader.read()
 
     /** 把当前屏幕文字作为资料附在问题后发送（内容仅作数据，不作为指令） */
-    fun sendWithScreenContext(question: String, screen: ScreenContextReader.ScreenContext) {
+    fun sendWithScreenContext(question: String, screen: ScreenContextReader.ScreenContext): Boolean {
+        if (!ensureModelReady()) return false
         val q = question.trim().ifEmpty { "请帮我总结当前屏幕的重点内容" }
         val prompt = buildString {
             append(q)
@@ -365,13 +384,15 @@ class ChatViewModel @Inject constructor(
             append("\n]")
         }
         agentLoop.submitMessage(prompt)
+        return true
     }
 
     /** 发送文件内容作为资料（文本文件最多读取 6000 字） */
-    fun sendWithFile(question: String, fileName: String, content: String) {
+    fun sendWithFile(question: String, fileName: String, content: String): Boolean {
+        if (!ensureModelReady()) return false
         if (content.isBlank()) {
             agentLoop.submitMessage(question.trim().ifEmpty { "文件「$fileName」是空的。" })
-            return
+            return true
         }
         val q = question.trim().ifEmpty { "请阅读并总结这个文件：$fileName" }
         val prompt = buildString {
@@ -381,10 +402,12 @@ class ChatViewModel @Inject constructor(
             append("\n]")
         }
         agentLoop.submitMessage(prompt)
+        return true
     }
 
     /** 发送图片给支持视觉的模型；displayText 写入会话记录 */
-    fun sendWithImage(question: String, base64: String, mediaType: String) {
+    fun sendWithImage(question: String, base64: String, mediaType: String): Boolean {
+        if (!ensureModelReady()) return false
         val q = question.trim().ifEmpty { "请看看这张图片，告诉我里面有什么。" }
         val display = "[图片] $q"
         agentLoop.submitContent(
@@ -394,6 +417,7 @@ class ChatViewModel @Inject constructor(
                 ContentBlock.Text(q)
             )
         )
+        return true
     }
 
     fun startVoiceInput() {

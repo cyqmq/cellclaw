@@ -75,7 +75,7 @@ class ModelViewModel @Inject constructor(
 
     fun addModel(model: ModelConfig, apiKey: String): String {
         val id = repository.addModel(model)
-        repository.storeApiKey(model, apiKey)
+        if (apiKey.isNotBlank()) repository.storeApiKey(model, apiKey)
         refresh()
         return id
     }
@@ -90,8 +90,10 @@ class ModelViewModel @Inject constructor(
 
     /** 对已保存模型测试连接，并更新测试状态 */
     suspend fun testSavedModel(model: ModelConfig): Result<String> {
+        // 自定义 / 中转站（含本机模型）允许不填 Key；其他服务商必须已保存密钥
         val key = repository.apiKeyFor(model)
-            ?: return Result.failure(IllegalStateException("尚未保存 API Token，请删除后重新添加模型并填写 Token"))
+            ?: if (model.providerType == "custom") ""
+            else return Result.failure(IllegalStateException("这个模型还没有保存 Key，请先编辑补上，再测试连接"))
         val result = apiTester.test(model.baseUrl, key, model.apiFormat, model.modelId)
         result.onSuccess {
             repository.updateModel(model.copy(tested = true))

@@ -73,7 +73,8 @@ private fun providerColor(type: String): Color {
         "anthropic" to Color(0xFFD97757),
         "openai" to Color(0xFF10A37F),
         "gemini" to Color(0xFF4285F4),
-        "openrouter" to Color(0xFF6366F1)
+        "openrouter" to Color(0xFF6366F1),
+        "siliconflow" to Color(0xFF5B4DF5)
     )
     known[type]?.let { return it }
     val palette = listOf(

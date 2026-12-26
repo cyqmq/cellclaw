@@ -48,7 +48,7 @@ class ModelApiTester @Inject constructor() {
                         .get().build()
                     else -> Request.Builder()
                         .url("${baseUrl.trimEnd('/')}/models")
-                        .addHeader("Authorization", "Bearer $apiKey")
+                        .apply { if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer $apiKey") }
                         .get().build()
                 }
                 val resp = client.newCall(req).execute()
@@ -130,7 +130,7 @@ class ModelApiTester @Inject constructor() {
                     }
                     Request.Builder()
                         .url("${baseUrl.trimEnd('/')}/chat/completions")
-                        .addHeader("Authorization", "Bearer $apiKey")
+                        .apply { if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer $apiKey") }
                         .addHeader("Content-Type", "application/json")
                         .post(body.toString().toRequestBody("application/json".toMediaType()))
                         .build()
