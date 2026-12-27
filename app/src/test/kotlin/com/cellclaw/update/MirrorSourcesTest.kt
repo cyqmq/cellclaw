@@ -79,6 +79,44 @@ class MirrorSourcesTest {
     }
 
     @Test
+    fun `fixed source selection validates single mirror direct and falls back to auto when invalid`() {
+        val target = "https://github.com/o/r/releases/download/v1/app.apk"
+
+        // 归一化指定源：镜像 origin / 直连 / 非法与 GitHub 自身回 null
+        assertEquals("https://ghproxy.net", UpdateSourceSelection.normalizeFixed("https://ghproxy.net/go/gh"))
+        assertEquals("direct", UpdateSourceSelection.normalizeFixed("DIRECT"))
+        assertNull(UpdateSourceSelection.normalizeFixed(""))
+        assertNull(UpdateSourceSelection.normalizeFixed("ftp://mirror.example"))
+        assertNull(UpdateSourceSelection.normalizeFixed("https://github.com/cyqmq/cellclaw"))
+        assertNull(UpdateSourceSelection.normalizeFixed("https://raw.githubusercontent.com/x/y"))
+
+        // 自动模式或无效配置 → 走自动候选（包含直连兜底）
+        val auto = UpdateSourceSelection.buildCandidates(target, MirrorDefaults.SOURCE_MODE_AUTO, "https://ghproxy.net", listOf("https://ghproxy.net", "https://ghfast.top"))
+        assertEquals(listOf("ghproxy.net", "ghfast.top", "直连 GitHub"), auto.map { it.name })
+        val invalidFixed = UpdateSourceSelection.buildCandidates(target, MirrorDefaults.SOURCE_MODE_FIXED, "not a url", listOf("https://ghproxy.net"))
+        assertEquals(listOf("ghproxy.net", "直连 GitHub"), invalidFixed.map { it.name })
+
+        // 指定镜像：只有一个候选，不自动换源
+        val fixedMirror = UpdateSourceSelection.buildCandidates(target, MirrorDefaults.SOURCE_MODE_FIXED, "https://ghfast.top/xxx", listOf("https://ghproxy.net"))
+        assertEquals(listOf("ghfast.top"), fixedMirror.map { it.name })
+        assertFalse(fixedMirror.single().isDirect)
+        assertEquals("https://ghfast.top/$target", fixedMirror.single().url)
+
+        // 指定直连：只直连 GitHub
+        val fixedDirect = UpdateSourceSelection.buildCandidates(target, MirrorDefaults.SOURCE_MODE_FIXED, "direct", listOf("https://ghproxy.net"))
+        assertEquals(listOf("直连 GitHub"), fixedDirect.map { it.name })
+        assertTrue(fixedDirect.single().isDirect)
+        assertEquals(target, fixedDirect.single().url)
+
+        // 非 GitHub 地址永远直连
+        val other = UpdateSourceSelection.buildCandidates("https://example.com/app.apk", MirrorDefaults.SOURCE_MODE_FIXED, "https://ghproxy.net", emptyList())
+        assertEquals(listOf("直连 GitHub"), other.map { it.name })
+
+        assertEquals("ghproxy.net", UpdateSourceSelection.displayLabel("https://ghproxy.net"))
+        assertEquals("直连 GitHub", UpdateSourceSelection.displayLabel("direct"))
+    }
+
+    @Test
     fun `mirror list parser extracts normalizes dedupes and excludes non mirror hosts`() {
         val text = """
             # 镜像列表

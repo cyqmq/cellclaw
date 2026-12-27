@@ -140,7 +140,7 @@ class McpClient(
                 putJsonObject("capabilities") {}
                 putJsonObject("clientInfo") {
                     put("name", "cellclaw")
-                    put("version", "0.17.1")
+                    put("version", "0.18.0")
                 }
             }
         )

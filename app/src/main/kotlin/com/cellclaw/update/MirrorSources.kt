@@ -36,6 +36,13 @@ object MirrorDefaults {
     const val MAX_RETAINED_MIRRORS = 12
 
     const val USER_AGENT = "CellClaw-Update"
+
+    /** 下载源选择：自动（测速排序、逐源尝试、自动换源）或指定单一来源。 */
+    const val SOURCE_MODE_AUTO = "auto"
+    const val SOURCE_MODE_FIXED = "fixed"
+    /** 指定来源为「直连 GitHub」时的保留标记。 */
+    const val DIRECT_SOURCE = "direct"
+    const val DIRECT_SOURCE_NAME = "直连 GitHub"
 }
 
 object MirrorNormalizer {
@@ -89,28 +96,89 @@ object MirrorNormalizer {
 
     fun hostOf(urlOrOrigin: String): String? = urlOrOrigin.toHttpUrlOrNull()?.host?.lowercase()
 
+    fun isGithubHost(host: String): Boolean =
+        host == "github.com" || host.endsWith(".github.com") ||
+            host == "githubusercontent.com" || host.endsWith(".githubusercontent.com")
+
     fun displayName(origin: String): String =
         hostOf(origin)?.removePrefix("www.") ?: origin
 
     /**
      * 生成候选顺序：按传入顺序（已按测速延迟排序）的镜像源，同 host 只保留一条；
      * 末尾始终兜底直连 GitHub（且直连不会与首选镜像重复）。
+     * [includeDirectFallback] 为 false 时只返回镜像候选（用于「指定下载源」模式）。
      */
-    fun buildCandidates(apkUrl: String, orderedOrigins: List<String>): List<UpdateDownloadCandidate> {
+    fun buildCandidates(
+        apkUrl: String,
+        orderedOrigins: List<String>,
+        includeDirectFallback: Boolean = true
+    ): List<UpdateDownloadCandidate> {
         val out = mutableListOf<UpdateDownloadCandidate>()
         if (shouldMirror(apkUrl)) {
             val seenHosts = mutableSetOf<String>()
             for (raw in orderedOrigins) {
                 val origin = normalizeOrigin(raw) ?: continue
                 val host = hostOf(origin) ?: continue
-                if (host == "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")) continue
+                if (isGithubHost(host)) continue
                 if (!seenHosts.add(host)) continue
                 val mirrorUrl = buildMirrorUrl(origin, apkUrl) ?: continue
                 out += UpdateDownloadCandidate(displayName(origin), mirrorUrl, isDirect = false)
             }
         }
-        out += UpdateDownloadCandidate("直连 GitHub", apkUrl, isDirect = true)
+        if (includeDirectFallback || out.isEmpty()) {
+            out += UpdateDownloadCandidate(MirrorDefaults.DIRECT_SOURCE_NAME, apkUrl, isDirect = true)
+        }
         return out
+    }
+}
+
+/**
+ * 下载源选择（自动 / 指定）的纯逻辑：校验指定的来源，并生成对应的候选顺序。
+ * - 自动（默认）：按测速顺序给出全部镜像 + 末位直连 GitHub；
+ * - 指定镜像：只尝试该镜像，不自动换源；
+ * - 指定直连：只直连 GitHub；
+ * - 指定来源无效或为 GitHub 自身时视为未指定，回退自动模式（fail-safe）。
+ */
+object UpdateSourceSelection {
+    /** 归一化用户指定的来源：返回 `direct` 或非 GitHub 的镜像 origin；无效返回 null。 */
+    fun normalizeFixed(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        if (text.equals(MirrorDefaults.DIRECT_SOURCE, ignoreCase = true)) return MirrorDefaults.DIRECT_SOURCE
+        val origin = MirrorNormalizer.normalizeOrigin(text) ?: return null
+        val host = MirrorNormalizer.hostOf(origin) ?: return null
+        if (MirrorNormalizer.isGithubHost(host)) return null
+        return origin
+    }
+
+    /** 指定模式下用户选择的来源；自动模式或配置无效时返回 null。 */
+    fun fixedOrigin(mode: String?, raw: String?): String? {
+        if (mode != MirrorDefaults.SOURCE_MODE_FIXED) return null
+        return normalizeFixed(raw)
+    }
+
+    fun displayLabel(fixedOrigin: String): String =
+        if (fixedOrigin == MirrorDefaults.DIRECT_SOURCE) MirrorDefaults.DIRECT_SOURCE_NAME
+        else MirrorNormalizer.displayName(fixedOrigin)
+
+    fun buildCandidates(
+        apkUrl: String,
+        mode: String?,
+        fixedRaw: String?,
+        orderedAutoOrigins: List<String>
+    ): List<UpdateDownloadCandidate> {
+        if (!MirrorNormalizer.shouldMirror(apkUrl)) {
+            return listOf(UpdateDownloadCandidate(MirrorDefaults.DIRECT_SOURCE_NAME, apkUrl, isDirect = true))
+        }
+        val fixed = fixedOrigin(mode, fixedRaw)
+        if (fixed != null) {
+            return if (fixed == MirrorDefaults.DIRECT_SOURCE) {
+                listOf(UpdateDownloadCandidate(MirrorDefaults.DIRECT_SOURCE_NAME, apkUrl, isDirect = true))
+            } else {
+                MirrorNormalizer.buildCandidates(apkUrl, listOf(fixed), includeDirectFallback = false)
+            }
+        }
+        return MirrorNormalizer.buildCandidates(apkUrl, orderedAutoOrigins)
     }
 }
 

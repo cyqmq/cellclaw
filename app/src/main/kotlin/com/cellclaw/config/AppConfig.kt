@@ -232,6 +232,16 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("show_developer_options", false)
         set(value) = prefs.edit().putBoolean("show_developer_options", value).apply()
 
+    /** 更新下载源模式：auto（自动测速换源，默认）或 fixed（用户指定单一来源） */
+    var updateSourceMode: String
+        get() = prefs.getString("update_source_mode", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("update_source_mode", value).apply()
+
+    /** 指定下载源：镜像 origin（如 https://ghproxy.net）或 "direct"（直连 GitHub） */
+    var updateSourceOrigin: String
+        get() = prefs.getString("update_source_origin", "") ?: ""
+        set(value) = prefs.edit().putString("update_source_origin", value).apply()
+
     /** 工具审批策略持久化（全量映射） */
     var savedPolicies: String
         get() = prefs.getString("saved_policies", "") ?: ""

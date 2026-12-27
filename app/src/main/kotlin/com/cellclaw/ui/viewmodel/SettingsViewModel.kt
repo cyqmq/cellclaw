@@ -160,6 +160,15 @@ class SettingsViewModel @Inject constructor(
     private val _updateMirrorStatus = MutableStateFlow("")
     val updateMirrorStatus: StateFlow<String> = _updateMirrorStatus.asStateFlow()
 
+    private val _updateSourceFixed = MutableStateFlow(updateManager.fixedSourceOrigin() != null)
+    val updateSourceFixed: StateFlow<Boolean> = _updateSourceFixed.asStateFlow()
+
+    private val _updateSourceOrigin = MutableStateFlow(updateManager.fixedSourceOrigin().orEmpty())
+    val updateSourceOrigin: StateFlow<String> = _updateSourceOrigin.asStateFlow()
+
+    private val _updateSourceOptions = MutableStateFlow(updateManager.availableSourceOrigins())
+    val updateSourceOptions: StateFlow<List<String>> = _updateSourceOptions.asStateFlow()
+
     private val _availableModels = MutableStateFlow(modelsForProvider(_activeProvider.value))
     val availableModels: StateFlow<List<String>> = _availableModels.asStateFlow()
 
@@ -369,9 +378,33 @@ class SettingsViewModel @Inject constructor(
 
     // ── 更新下载源（多镜像两轮测速）──────────────────────────────────
 
-    fun refreshUpdateMirrorDialog() {
+    private fun syncUpdateSourceState() {
         _updateMirrorSummary.value = updateManager.mirrorSummary()
+        _updateSourceFixed.value = updateManager.fixedSourceOrigin() != null
+        _updateSourceOrigin.value = updateManager.fixedSourceOrigin().orEmpty()
+        _updateSourceOptions.value = updateManager.availableSourceOrigins()
+    }
+
+    fun refreshUpdateMirrorDialog() {
+        syncUpdateSourceState()
         _updateMirrorStatus.value = updateManager.mirrorSummary()
+    }
+
+    /** 下载源切回自动：测速排序、逐源尝试、失败自动换源，末位直连 GitHub。 */
+    fun selectAutoUpdateSource() {
+        updateManager.setAutoSource()
+        syncUpdateSourceState()
+        _updateMirrorStatus.value = _updateMirrorSummary.value
+    }
+
+    /** 指定单一来源（镜像 origin 或 "direct"）；地址无效时在状态区提示并保持原设置。 */
+    fun selectFixedUpdateSource(origin: String) {
+        if (updateManager.setFixedSource(origin)) {
+            syncUpdateSourceState()
+            _updateMirrorStatus.value = _updateMirrorSummary.value
+        } else {
+            _updateMirrorStatus.value = "地址无效：请填写 http(s):// 开头的镜像地址（不要填 GitHub 自身）"
+        }
     }
 
     fun fetchUpdateMirrors() {
@@ -379,7 +412,7 @@ class SettingsViewModel @Inject constructor(
             _updateMirrorStatus.value = "正在获取推荐下载源并测速，请稍候…"
             _updateMirrorStatus.value = runCatching { updateManager.refreshMirrors() }
                 .getOrElse { "测速失败：${it.message ?: it.javaClass.simpleName}" }
-            _updateMirrorSummary.value = updateManager.mirrorSummary()
+            syncUpdateSourceState()
         }
     }
 

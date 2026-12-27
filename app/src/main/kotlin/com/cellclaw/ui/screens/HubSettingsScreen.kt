@@ -108,6 +108,9 @@ fun HubSettingsScreen(
     val mcpClientConfigs by viewModel.mcpClientConfigs.collectAsState()
     val updateMirrorSummary by viewModel.updateMirrorSummary.collectAsState()
     val updateMirrorStatus by viewModel.updateMirrorStatus.collectAsState()
+    val updateSourceFixed by viewModel.updateSourceFixed.collectAsState()
+    val updateSourceOrigin by viewModel.updateSourceOrigin.collectAsState()
+    val updateSourceOptions by viewModel.updateSourceOptions.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -126,6 +129,7 @@ fun HubSettingsScreen(
     var allowlistInput by rememberSaveable { mutableStateOf("") }
     var showCapabilityDialog by rememberSaveable { mutableStateOf(false) }
     var showMirrorDialog by rememberSaveable { mutableStateOf(false) }
+    var customSourceInput by rememberSaveable { mutableStateOf("") }
     var showCrashDialog by rememberSaveable { mutableStateOf(false) }
     var crashDialogTitle by rememberSaveable { mutableStateOf("崩溃报告") }
     var crashDialogText by rememberSaveable { mutableStateOf("") }
@@ -1041,44 +1045,140 @@ fun HubSettingsScreen(
             onDismissRequest = { showMirrorDialog = false },
             icon = Icons.Rounded.Public,
             title = "更新下载源",
-            confirmLabel = "重新测速并换源",
-            onConfirm = { viewModel.fetchUpdateMirrors() },
+            confirmLabel = "完成",
+            onConfirm = { showMirrorDialog = false },
             dismissLabel = "关闭",
             text = {
-                Text(
-                    "下载安装包时会按速度依次尝试多个下载源，当前源失败会自动换下一个，最后直接连接 GitHub。也可以现在重新获取推荐源并测速。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                ClawTonalBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(18.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = updateMirrorStatus.ifBlank { updateMirrorSummary },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = if (showDeveloperOptions) androidx.compose.ui.text.font.FontFamily.Monospace
-                        else androidx.compose.ui.text.font.FontFamily.Default,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState())
+                        "下载方式",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                }
-                Text(
-                    "安装包会先下载为临时文件，确认完整、未被篡改且签名一致后才会提示安装。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (showDeveloperOptions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ClawPill(
+                            text = "自动选择",
+                            selected = !updateSourceFixed,
+                            onClick = { viewModel.selectAutoUpdateSource() },
+                            leadingIcon = Icons.Rounded.AutoAwesome,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true
+                        )
+                        ClawPill(
+                            text = "指定来源",
+                            selected = updateSourceFixed,
+                            onClick = {
+                                if (!updateSourceFixed) {
+                                    viewModel.selectFixedUpdateSource(
+                                        updateSourceOrigin.ifBlank {
+                                            updateSourceOptions.firstOrNull() ?: "direct"
+                                        }
+                                    )
+                                }
+                            },
+                            leadingIcon = Icons.Rounded.Public,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true
+                        )
+                    }
                     Text(
-                        "内置 ghproxy.net / ghfast.top / fastgit.cc / gh-proxy.com；推荐源清单 git.hiwiki.org/zh-CN/mirrors；两轮测速：2.2 秒快筛 + 7 秒复测，真实 Range 请求，返回 text/html 或超时的节点判为不可用。\n安装包先写入 .part 临时文件，fsync 后通过 zip/CRC/sha256 完整性校验才改名为正式 APK。",
-                        style = MaterialTheme.typography.bodySmall,
+                        if (updateSourceFixed) {
+                            "只用所选来源下载，失败不会自动换其他来源；可随时切回自动选择。"
+                        } else {
+                            "下载前自动测速并排序，依次尝试、失败自动换下一个，最后直连 GitHub。"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    if (updateSourceFixed) {
+                        Text(
+                            "选择下载源",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (origin in updateSourceOptions) {
+                                ClawPill(
+                                    text = sourceDisplayName(origin),
+                                    selected = updateSourceOrigin == origin,
+                                    onClick = { viewModel.selectFixedUpdateSource(origin) },
+                                    leadingIcon = Icons.Rounded.Public,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    fillWidth = true
+                                )
+                            }
+                            ClawPill(
+                                text = "直连 GitHub",
+                                selected = updateSourceOrigin == "direct",
+                                onClick = { viewModel.selectFixedUpdateSource("direct") },
+                                leadingIcon = Icons.Rounded.Link,
+                                modifier = Modifier.fillMaxWidth(),
+                                fillWidth = true
+                            )
+                        }
+                        OutlinedTextField(
+                            value = customSourceInput,
+                            onValueChange = { customSourceInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("自定义镜像地址（如 https://mirror.example）") },
+                            trailingIcon = {
+                                TextButton(
+                                    onClick = { viewModel.selectFixedUpdateSource(customSourceInput.trim()) },
+                                    enabled = customSourceInput.isNotBlank()
+                                ) {
+                                    Text("使用")
+                                }
+                            }
+                        )
+                    }
+
+                    ClawTonalButton(
+                        text = "重新获取推荐源并测速",
+                        onClick = { viewModel.fetchUpdateMirrors() },
+                        icon = Icons.Rounded.Speed,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ClawTonalBox(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = updateMirrorStatus.ifBlank { updateMirrorSummary },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = if (showDeveloperOptions) androidx.compose.ui.text.font.FontFamily.Monospace
+                            else androidx.compose.ui.text.font.FontFamily.Default,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp)
+                                .verticalScroll(rememberScrollState())
+                        )
+                    }
+                    Text(
+                        "安装包会先下载为临时文件，确认完整、未被篡改且签名一致后才会提示安装。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (showDeveloperOptions) {
+                        Text(
+                            "内置 ghproxy.net / ghfast.top / fastgit.cc / gh-proxy.com；推荐源清单 git.hiwiki.org/zh-CN/mirrors；两轮测速：2.2 秒快筛 + 7 秒复测，真实 Range 请求，返回 text/html 或超时的节点判为不可用。\n安装包先写入 .part 临时文件，fsync 后通过 zip/CRC/sha256 完整性校验才改名为正式 APK。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         )
@@ -1354,6 +1454,11 @@ fun HubSettingsScreen(
         )
     }
 }
+
+/** 下载源在界面上的展示名：直连显示中文名，镜像只显示域名（含非默认端口）。 */
+private fun sourceDisplayName(origin: String): String =
+    if (origin == "direct") "直连 GitHub"
+    else origin.substringAfter("://").substringBefore('/').removePrefix("www.")
 
 /** 档位在界面上的大白话名称（避免直接暴露 Shizuku / Root 等术语）。 */
 private fun CapabilityTier.plainLabel(): String = when (this) {

@@ -220,8 +220,43 @@ class UpdateManager @Inject constructor(
 
     // ── 镜像测速 / 一键抓取推荐源 ─────────────────────────────────────────
 
+    /** 当前指定源（`direct` 或镜像 origin）；自动模式或配置无效时返回 null。 */
+    fun fixedSourceOrigin(): String? =
+        UpdateSourceSelection.fixedOrigin(appConfig.updateSourceMode, appConfig.updateSourceOrigin)
+
+    /** 切回自动模式：下载前测速并按延迟逐源尝试、校验失败自动换源。 */
+    fun setAutoSource() {
+        appConfig.updateSourceMode = MirrorDefaults.SOURCE_MODE_AUTO
+    }
+
+    /** 设为指定来源；返回 false 表示地址无效（保持原设置不变）。 */
+    fun setFixedSource(origin: String): Boolean {
+        val normalized = UpdateSourceSelection.normalizeFixed(origin) ?: return false
+        appConfig.updateSourceOrigin = normalized
+        appConfig.updateSourceMode = MirrorDefaults.SOURCE_MODE_FIXED
+        return true
+    }
+
+    /** 可供指定的镜像来源：已测速缓存的镜像 + 内置镜像（按 host 去重，保持顺序）。 */
+    fun availableSourceOrigins(): List<String> {
+        val cached = loadCachedMirrors().map { it.origin }
+        val fixed = fixedSourceOrigin()?.takeIf { it != MirrorDefaults.DIRECT_SOURCE }?.let { listOf(it) }.orEmpty()
+        val seen = mutableSetOf<String>()
+        return (fixed + cached + MirrorDefaults.BUILTIN_ORIGINS)
+            .mapNotNull { MirrorNormalizer.normalizeOrigin(it) }
+            .filter { seen.add(it) }
+    }
+
     /** 设置页展示的当前下载源摘要。 */
     fun mirrorSummary(): String {
+        val fixed = fixedSourceOrigin()
+        if (fixed != null) {
+            return if (fixed == MirrorDefaults.DIRECT_SOURCE) {
+                "手动指定：直连 GitHub（仅使用该来源）"
+            } else {
+                "手动指定：${MirrorNormalizer.displayName(fixed)}（仅使用该来源，失败不自动换源）"
+            }
+        }
         val cached = loadCachedMirrors()
         return if (cached.isEmpty()) {
             "自动选择：内置 ${MirrorDefaults.BUILTIN_ORIGINS.size} 个下载源 + GitHub 兜底，下载前自动测速"
@@ -303,9 +338,18 @@ class UpdateManager @Inject constructor(
         return runCatching { updateChecker.check()?.apkUrl }.getOrNull()
     }
 
-    /** 解析下载候选：缓存新鲜则直接用；否则对「已缓存 + 内置」源做两轮测速并按延迟排序，末位始终直连 GitHub。 */
+    /**
+     * 解析下载候选：
+     * - 指定来源：只用所选镜像（失败不换源）或只直连 GitHub；
+     * - 自动模式：缓存新鲜则直接用；否则对「已缓存 + 内置」源做两轮测速并按延迟排序，末位始终直连 GitHub。
+     */
     private suspend fun resolveDownloadCandidates(apkUrl: String, onProbing: (String) -> Unit): List<UpdateDownloadCandidate> {
         if (!MirrorNormalizer.shouldMirror(apkUrl)) return MirrorNormalizer.buildCandidates(apkUrl, emptyList())
+        if (fixedSourceOrigin() != null) {
+            return UpdateSourceSelection.buildCandidates(
+                apkUrl, appConfig.updateSourceMode, appConfig.updateSourceOrigin, emptyList()
+            )
+        }
         val cached = loadCachedMirrors()
         val cacheAge = System.currentTimeMillis() - appConfig.updateMirrorsAt
         val fresh = cached.isNotEmpty() && appConfig.updateMirrorsAt > 0L && cacheAge in 0..MirrorDefaults.MIRROR_CACHE_TTL_MS
@@ -413,9 +457,15 @@ class UpdateManager @Inject constructor(
                 }
                 return
             }
+            val fixed = fixedSourceOrigin()
             val detail = buildString {
-                append("所有下载源均失败（已尝试 ${candidates.size} 个，含直连 GitHub）：")
+                if (fixed != null) {
+                    append("指定下载源（${UpdateSourceSelection.displayLabel(fixed)}）下载失败：")
+                } else {
+                    append("所有下载源均失败（已尝试 ${candidates.size} 个，含直连 GitHub）：")
+                }
                 failures.forEach { append("\n• ").append(it.take(120)) }
+                if (fixed != null) append("\n可在 设置 → 高级 → 更新下载源 改回「自动选择」")
             }
             failAllSources(info, detail)
         } catch (e: CancellationException) {
