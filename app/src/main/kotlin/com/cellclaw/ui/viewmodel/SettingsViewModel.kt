@@ -20,6 +20,7 @@ import com.cellclaw.provider.ProviderInfo
 import com.cellclaw.provider.ProviderManager
 import com.cellclaw.service.NotificationMcpServer
 import com.cellclaw.ui.theme.ThemeModeHolder
+import com.cellclaw.update.UpdateManager
 import com.cellclaw.voice.VoiceManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,8 @@ class SettingsViewModel @Inject constructor(
     private val notificationMcpServer: NotificationMcpServer,
     private val secureKeyStore: SecureKeyStore,
     private val capabilityGate: CapabilityGate,
-    private val mcpClientManager: McpClientManager
+    private val mcpClientManager: McpClientManager,
+    private val updateManager: UpdateManager
 ) : ViewModel() {
 
     private val _permissionProfile = MutableStateFlow(
@@ -148,6 +150,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _mcpClientConfigs = MutableStateFlow(mcpClientManager.loadConfigs())
     val mcpClientConfigs: StateFlow<List<McpServerConfig>> = _mcpClientConfigs.asStateFlow()
+
+    private val _updateMirrorSummary = MutableStateFlow(updateManager.mirrorSummary())
+    val updateMirrorSummary: StateFlow<String> = _updateMirrorSummary.asStateFlow()
+
+    private val _updateMirrorStatus = MutableStateFlow("")
+    val updateMirrorStatus: StateFlow<String> = _updateMirrorStatus.asStateFlow()
 
     private val _availableModels = MutableStateFlow(modelsForProvider(_activeProvider.value))
     val availableModels: StateFlow<List<String>> = _availableModels.asStateFlow()
@@ -349,6 +357,22 @@ class SettingsViewModel @Inject constructor(
         appConfig.notificationAllowlist = allowlist
         _notificationBlocklist.value = blocklist
         _notificationAllowlist.value = allowlist
+    }
+
+    // ── 更新下载源（多镜像两轮测速）──────────────────────────────────
+
+    fun refreshUpdateMirrorDialog() {
+        _updateMirrorSummary.value = updateManager.mirrorSummary()
+        _updateMirrorStatus.value = updateManager.mirrorSummary()
+    }
+
+    fun fetchUpdateMirrors() {
+        viewModelScope.launch {
+            _updateMirrorStatus.value = "正在抓取推荐源并两轮测速（2.2s 快筛 + 7s 复测）…"
+            _updateMirrorStatus.value = runCatching { updateManager.refreshMirrors() }
+                .getOrElse { "测速失败：${it.message ?: it.javaClass.simpleName}" }
+            _updateMirrorSummary.value = updateManager.mirrorSummary()
+        }
     }
 
     // ── 能力档位（显式锁定最高档，绝不静默提权）────────────────────────

@@ -233,14 +233,6 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".update.UpdateDownloadReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
-            </intent-filter>
-        </receiver>
-
         <!-- File Provider for camera photos -->
         <provider
             android:name="androidx.core.content.FileProvider"

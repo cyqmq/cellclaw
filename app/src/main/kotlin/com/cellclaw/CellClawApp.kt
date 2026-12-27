@@ -153,8 +153,22 @@ class CellClawApp : Application(), Configuration.Provider {
             setShowBadge(false)
         }
 
+        val downloadChannel = NotificationChannel(
+            CHANNEL_UPDATE_DOWNLOAD,
+            "更新下载进度",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "应用内更新下载进度（静默、下载完成后提示安装）"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+
         manager.createNotificationChannels(
-            listOf(serviceChannel, approvalChannel, alertChannel, wakeWordChannel, interruptionChannel, quietChannel)
+            listOf(
+                serviceChannel, approvalChannel, alertChannel, wakeWordChannel,
+                interruptionChannel, quietChannel, downloadChannel
+            )
         )
     }
 
@@ -165,5 +179,6 @@ class CellClawApp : Application(), Configuration.Provider {
         const val CHANNEL_WAKE_WORD = "cellclaw_wake_word"
         const val CHANNEL_INTERRUPTIONS = "cellclaw_interruptions"
         const val CHANNEL_QUIET_DECISIONS = "cellclaw_quiet_decisions"
+        const val CHANNEL_UPDATE_DOWNLOAD = "cellclaw_update_download"
     }
 }

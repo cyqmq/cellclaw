@@ -208,6 +208,25 @@ class AppConfig @Inject constructor(
         get() = prefs.getBoolean("update_ready", false)
         set(value) = prefs.edit().putBoolean("update_ready", value).apply()
 
+    /** 下载前从 GitHub Release asset.digest 记录的 sha256（小写 hex；旧版本可能为空） */
+    var updateSha256: String
+        get() = prefs.getString("update_sha256", "") ?: ""
+        set(value) = prefs.edit().putString("update_sha256", value).apply()
+
+    /** GitHub Release 声明的 APK 大小（字节；0 表示未知） */
+    var updateAssetSize: Long
+        get() = prefs.getLong("update_asset_size", 0L)
+        set(value) = prefs.edit().putLong("update_asset_size", value).apply()
+
+    /** 最近一次镜像两轮测速结果（JSON 数组：[{origin, latencyMs}]，仅保存域名与延迟，不含任何凭据） */
+    var updateMirrorsJson: String
+        get() = prefs.getString("update_mirrors_json", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("update_mirrors_json", value).apply()
+
+    var updateMirrorsAt: Long
+        get() = prefs.getLong("update_mirrors_at", 0L)
+        set(value) = prefs.edit().putLong("update_mirrors_at", value).apply()
+
     /** 工具审批策略持久化（全量映射） */
     var savedPolicies: String
         get() = prefs.getString("saved_policies", "") ?: ""

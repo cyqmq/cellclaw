@@ -42,7 +42,9 @@ class UpdateChecker @Inject constructor(
         val publishedAt: String? = null,
         val body: String? = null,
         val assetName: String? = null,
-        val assetSize: Long = 0L
+        val assetSize: Long = 0L,
+        /** GitHub Release asset 的 sha256（小写 hex；仅当 GitHub 提供 digest 字段时非空）。 */
+        val apkSha256: String? = null
     )
 
     /** 获取最新 Release，失败或版本号不合法返回 null，不会因此打断正常功能。 */
@@ -65,6 +67,9 @@ class UpdateChecker @Inject constructor(
                     it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.endsWith(".apk") == true
                 }?.jsonObject
                 val apk = apkAsset?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+                // GitHub Release asset 可提供 digest（如 "sha256:…"）；下载前记录，下载后对照
+                val digest = apkAsset?.get("digest")?.jsonPrimitive?.contentOrNull
+                    ?.let { UpdateIntegrity.parseSha256Digest(it) }
                 UpdateInfo(
                     version = version,
                     tag = tag,
@@ -73,7 +78,8 @@ class UpdateChecker @Inject constructor(
                     publishedAt = obj["published_at"]?.jsonPrimitive?.contentOrNull,
                     body = obj["body"]?.jsonPrimitive?.contentOrNull,
                     assetName = apkAsset?.get("name")?.jsonPrimitive?.contentOrNull,
-                    assetSize = apkAsset?.get("size")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                    assetSize = apkAsset?.get("size")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
+                    apkSha256 = digest
                 )
             }
         }.getOrNull()

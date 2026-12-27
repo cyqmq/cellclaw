@@ -94,6 +94,8 @@ fun HubSettingsScreen(
     val capabilitySnapshot by viewModel.capabilitySnapshot.collectAsState()
     val mcpClientStatuses by viewModel.mcpClientStatuses.collectAsState()
     val mcpClientConfigs by viewModel.mcpClientConfigs.collectAsState()
+    val updateMirrorSummary by viewModel.updateMirrorSummary.collectAsState()
+    val updateMirrorStatus by viewModel.updateMirrorStatus.collectAsState()
     val permissionProfile by viewModel.permissionProfile.collectAsState()
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
@@ -110,6 +112,7 @@ fun HubSettingsScreen(
     var blocklistInput by rememberSaveable { mutableStateOf("") }
     var allowlistInput by rememberSaveable { mutableStateOf("") }
     var showCapabilityDialog by rememberSaveable { mutableStateOf(false) }
+    var showMirrorDialog by rememberSaveable { mutableStateOf(false) }
     var showCrashDialog by rememberSaveable { mutableStateOf(false) }
     var crashDialogTitle by rememberSaveable { mutableStateOf("崩溃报告") }
     var crashDialogText by rememberSaveable { mutableStateOf("") }
@@ -682,6 +685,16 @@ fun HubSettingsScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     ClawSettingRow(
+                        icon = Icons.Rounded.Public,
+                        title = "更新下载源",
+                        subtitle = updateMirrorSummary,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            viewModel.refreshUpdateMirrorDialog()
+                            showMirrorDialog = true
+                        }
+                    )
+                    ClawSettingRow(
                         icon = Icons.Rounded.Info,
                         title = "关于 CellClaw",
                         subtitle = "版本、更新检查、项目主页与开源协议",
@@ -821,6 +834,46 @@ fun HubSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("白名单（留空=不限制；非空时只采集名单内）") }
+                )
+            }
+        )
+    }
+
+    if (showMirrorDialog) {
+        ClawDialog(
+            onDismissRequest = { showMirrorDialog = false },
+            icon = Icons.Rounded.Public,
+            title = "更新下载源",
+            confirmLabel = "抓取推荐源并测速",
+            onConfirm = { viewModel.fetchUpdateMirrors() },
+            dismissLabel = "关闭",
+            text = {
+                Text(
+                    "下载安装包前按延迟排序镜像源（内置 ghproxy.net / ghfast.top / fastgit.cc / gh-proxy.com 等），逐源尝试，校验失败自动换下一个，末位兜底直连 GitHub。可一键抓取推荐源清单（git.hiwiki.org/zh-CN/mirrors）并做两轮分级测速：2.2 秒快筛 + 7 秒复测，使用真实 Range 请求，返回 text/html 或超时的节点判为不可用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ClawTonalBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = updateMirrorStatus.ifBlank { updateMirrorSummary },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                }
+                Text(
+                    "下载先写入 .part 临时文件，通过 zip/CRC/sha256 完整性门禁并 fsync 后才改名为正式 APK，签名校验通过后才允许安装。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         )

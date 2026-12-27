@@ -358,12 +358,16 @@ class MainActivity : ComponentActivity() {
                             ClawDialog(
                                 onDismissRequest = { dismissedUpdateKey = dialogKey },
                                 icon = Icons.Rounded.CloudDownload,
-                                title = "正在后台下载 v${s.info.version}",
+                                title = buildString {
+                                    append("正在下载 v${s.info.version}")
+                                    s.progress?.let { append(" · $it%") }
+                                },
                                 confirmLabel = "隐藏",
                                 onConfirm = { dismissedUpdateKey = dialogKey },
                                 text = {
                                     Text(
-                                        "系统下载服务会在后台继续下载，通知栏可查看进度；下载并校验完成后会提示你选择安装。",
+                                        "来源：${s.sourceLabel ?: "自动选择"}\n" +
+                                            "下载前会按两轮测速结果排序镜像源并自动换源，末位兜底直连 GitHub；安装包先写入 .part 临时文件，通过完整性校验（zip / CRC / sha256）与签名校验后才会提示安装。可在通知栏查看进度。",
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
