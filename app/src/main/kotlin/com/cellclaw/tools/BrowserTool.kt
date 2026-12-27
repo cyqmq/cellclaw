@@ -77,8 +77,12 @@ class BrowserSearchTool @Inject constructor(
                     .get()
                     .build()
 
-                val response = client.newCall(request).execute()
-                val html = response.body?.string() ?: ""
+                val html = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext ToolResult.error("Search failed: HTTP ${response.code}")
+                    }
+                    response.body?.string().orEmpty()
+                }
 
                 val results = parseSearchResults(html)
 

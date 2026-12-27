@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- 签名级内部权限：仅本应用（同签名）可向 :a11y 进程的无障碍命令接收器发广播 -->
+    <permission
+        android:name="com.cellclaw.permission.ACCESSIBILITY_COMMAND"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.cellclaw.permission.ACCESSIBILITY_COMMAND" />
+
     <!-- Network -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

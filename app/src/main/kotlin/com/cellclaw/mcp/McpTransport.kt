@@ -204,10 +204,10 @@ class StdioMcpTransport(
         }
         if (id == null) return null
         val targetId = id.toString()
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(100L)
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(100L))
         while (true) {
             currentCoroutineContext().ensureActive()
-            val remaining = deadline - System.currentTimeMillis()
+            val remaining = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
             if (remaining <= 0) throw IOException("MCP stdio response timeout after ${timeoutMs}ms")
             val line = withContext(Dispatchers.IO) {
                 queue.poll(remaining.coerceAtMost(200L), TimeUnit.MILLISECONDS)

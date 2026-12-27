@@ -511,7 +511,7 @@ class OverlayService : Service() {
         ).apply { bottomMargin = dp(4) })
 
         // 对话气泡区（内部滚动，有可见滚动条）
-        chatScroll = ScrollView(this).apply {
+        val chatScrollView = ScrollView(this).apply {
             visibility = View.GONE
             isVerticalScrollBarEnabled = true
             setScrollbarFadingEnabled(false)
@@ -521,17 +521,19 @@ class OverlayService : Service() {
                 dp(0)
             )
         }
-        chatContainer = LinearLayout(this).apply {
+        chatScroll = chatScrollView
+        val chatContainerView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        chatScroll!!.addView(
-            chatContainer,
+        chatContainer = chatContainerView
+        chatScrollView.addView(
+            chatContainerView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        panel.addView(chatScroll)
+        panel.addView(chatScrollView)
 
         emptyHint = TextView(this).apply {
             text = "直接输入问题，或点下面的技能开始。"
@@ -543,7 +545,7 @@ class OverlayService : Service() {
         panel.addView(emptyHint)
 
         // 内联待审批
-        approvalBox = LinearLayout(this).apply {
+        val approvalBoxView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             background = roundedBg(Color.parseColor("#3A2026"), 12f, 0.95f, Color.parseColor("#EF4444"), 1f)
@@ -553,6 +555,7 @@ class OverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
         }
+        approvalBox = approvalBoxView
         approvalTitle = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -574,13 +577,13 @@ class OverlayService : Service() {
         }
         approvalButtons.addView(denyBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
         approvalButtons.addView(allowBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
-        approvalBox!!.addView(approvalTitle)
-        approvalBox!!.addView(approvalDesc)
-        approvalBox!!.addView(approvalButtons)
-        panel.addView(approvalBox)
+        approvalBoxView.addView(approvalTitle)
+        approvalBoxView.addView(approvalDesc)
+        approvalBoxView.addView(approvalButtons)
+        panel.addView(approvalBoxView)
 
         // 高危技能二次确认 / 识屏授权说明（共用确认卡片）
-        confirmBox = LinearLayout(this).apply {
+        val confirmBoxView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             background = roundedBg(Color.parseColor("#3A2026"), 12f, 0.95f, Color.parseColor("#EF4444"), 1f)
@@ -590,6 +593,7 @@ class OverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
         }
+        confirmBox = confirmBoxView
         confirmTitle = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -613,25 +617,27 @@ class OverlayService : Service() {
         }
         confirmButtons.addView(cancelBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
         confirmButtons.addView(confirmBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
-        confirmBox!!.addView(confirmTitle)
-        confirmBox!!.addView(confirmMsg)
-        confirmBox!!.addView(confirmButtons)
-        panel.addView(confirmBox)
+        confirmBoxView.addView(confirmTitle)
+        confirmBoxView.addView(confirmMsg)
+        confirmBoxView.addView(confirmButtons)
+        panel.addView(confirmBoxView)
 
         // 快捷技能（空态默认展示；有对话后收进「技能」按钮）
-        quickScroll = HorizontalScrollView(this).apply {
+        val quickScrollView = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(6) }
         }
-        quickRow = LinearLayout(this).apply {
+        quickScroll = quickScrollView
+        val quickRowView = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        quickScroll!!.addView(quickRow)
-        panel.addView(quickScroll)
+        quickRow = quickRowView
+        quickScrollView.addView(quickRowView)
+        panel.addView(quickScrollView)
 
         // 紧凑动作条：技能折叠按钮 + 识屏小按钮 + 已读屏幕附件胶囊
         val actionRow = LinearLayout(this).apply {

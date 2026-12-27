@@ -18,6 +18,7 @@ import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.IntentCompat
 import kotlinx.serialization.json.*
 import java.io.File
 import java.io.FileOutputStream
@@ -28,11 +29,13 @@ class CellClawAccessibility : AccessibilityService() {
     private var screenHeight = 2400
 
     private val actionReceiver = object : BroadcastReceiver() {
-        @Suppress("DEPRECATION")
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != ACTION_COMMAND) return
+            // 发送者校验（G-H1）：接收器本身只对本应用开放——
+            // API 33+ 用 RECEIVER_NOT_EXPORTED（仅同 UID 可投递），API 26–32 要求发送方持有本应用签名级权限；
+            // 其他应用无法投递无障碍命令，也无法提供自备 ResultReceiver 窃取屏幕内容。
 
-            val resultReceiver = intent.getParcelableExtra<ResultReceiver>("result_receiver")
+            val resultReceiver = IntentCompat.getParcelableExtra(intent, "result_receiver", ResultReceiver::class.java)
             val action = intent.getStringExtra("action") ?: return
 
             Log.d(TAG, "Received action: $action")
@@ -93,11 +96,11 @@ class CellClawAccessibility : AccessibilityService() {
 
         val filter = IntentFilter(ACTION_COMMAND)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            // RECEIVER_EXPORTED so broadcasts from the test process (different PID) can reach us.
-            // Safety: we only act on intents with our specific action + setPackage.
-            registerReceiver(actionReceiver, filter, RECEIVER_EXPORTED)
+            // G-H1：仅接收本应用（同 UID，含 :a11y 与主进程）的广播，其他应用无法投递无障碍命令
+            registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            registerReceiver(actionReceiver, filter)
+            // API 26–32 没有 NOT_EXPORTED 选项：要求发送方持有本应用签名级权限，第三方应用无法获得该权限
+            registerReceiver(actionReceiver, filter, COMMAND_PERMISSION, null)
         }
 
         AccessibilityBridge.onServiceConnected()
@@ -437,5 +440,8 @@ class CellClawAccessibility : AccessibilityService() {
     companion object {
         private const val TAG = "CellClawA11y"
         const val ACTION_COMMAND = "com.cellclaw.ACCESSIBILITY_ACTION"
+
+        /** 签名级内部权限：API < 33 时用于限制谁可以向无障碍命令接收器发广播。 */
+        const val COMMAND_PERMISSION = "com.cellclaw.permission.ACCESSIBILITY_COMMAND"
     }
 }

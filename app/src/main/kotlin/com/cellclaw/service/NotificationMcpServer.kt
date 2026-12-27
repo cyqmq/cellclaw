@@ -302,7 +302,7 @@ class NotificationMcpServer @Inject constructor(
                     }
                     putJsonObject("serverInfo") {
                         put("name", "cellclaw-notification-mcp")
-                        put("version", "0.14.0")
+                        put("version", "0.15.0")
                     }
                 }
                 RpcResponse(successBody(id, result), sessionId)
@@ -952,7 +952,7 @@ internal class McpRateLimiter(
 ) {
     private val hits = ConcurrentHashMap<String, ArrayDeque<Long>>()
 
-    fun allow(key: String, now: Long = System.currentTimeMillis()): Boolean {
+    fun allow(key: String, now: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         val queue = hits.computeIfAbsent(key) { ArrayDeque() }
         synchronized(queue) {
             while (queue.isNotEmpty() && now - queue.peekFirst() > windowMs) queue.removeFirst()

@@ -87,6 +87,40 @@ class ToolGuardTest {
     }
 
     @Test
+    fun `shell read commands are restricted to sdcard and app roots`() {
+        val appRoot = "/data/user/0/com.cyqmq.cellclaw/files"
+        val roots = ShellCommandPolicy.DEFAULT_ALLOWED_ROOTS + appRoot
+        // 允许：/sdcard 族与应用自身目录
+        assertNull(ShellCommandPolicy.validate("cat /sdcard/Download/note.txt", roots).reason)
+        assertNull(ShellCommandPolicy.validate("ls -la /sdcard/Download", roots).reason)
+        assertNull(ShellCommandPolicy.validate("find /sdcard -name '*.txt'", roots).reason)
+        assertNull(ShellCommandPolicy.validate("grep -r TODO /sdcard/notes", roots).reason)
+        assertNull(ShellCommandPolicy.validate("grep -e TODO /sdcard/notes", roots).reason)
+        assertNull(ShellCommandPolicy.validate("head -n 5 $appRoot/log.txt", roots).reason)
+        assertNull(ShellCommandPolicy.validate("base64 /sdcard/a.png", roots).reason)
+        assertNull(ShellCommandPolicy.validate("md5sum /sdcard/a.png", roots).reason)
+        assertNull(ShellCommandPolicy.validate("echo hello /etc/passwd", roots).reason) // echo 不读文件
+        assertNull(ShellCommandPolicy.validate("cat /dev/null", roots).reason)
+
+        // 拒绝：/etc、/proc、其他应用私有目录、相对路径、.. 逃逸、~、find 从根开始、grep -f 模式文件
+        assertNotNull(ShellCommandPolicy.validate("cat /etc/hosts", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("cat /proc/self/maps", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("base64 /data/data/com.other/files/db", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("md5sum /data/user/0/com.other/files/x", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("cat secret.txt", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("cat /sdcard/../data/data/com.other/x", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("cat ~/secret", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("find / -name build.prop", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("grep -f /data/data/com.other/pattern /sdcard/a", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("ls /", roots).reason)
+        assertNotNull(ShellCommandPolicy.validate("sort /proc/version", roots).reason)
+        // 默认根（未追加应用目录）下，应用目录也会被拒绝
+        assertNotNull(ShellCommandPolicy.validate("cat $appRoot/log.txt").reason)
+        assertEquals("/data/data/x", ShellCommandPolicy.normalizePath("/sdcard/../data/./data//x"))
+        assertEquals("/secret.txt", ShellCommandPolicy.normalizePath("secret.txt"))
+    }
+
+    @Test
     fun `fs policy blocks protected roots and path escape`() {
         assertTrue(FsPolicy.isProtectedPath("/system/bin/sh"))
         assertTrue(FsPolicy.isProtectedPath("/data/data/com.other/files"))

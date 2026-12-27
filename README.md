@@ -16,7 +16,7 @@
 - 📱 **快捷磁贴** —— 通知栏一键截图并让 AI 解释当前屏幕
 - 🎤 **语音** —— 语音输入 / 自动朗读回复 / 唤醒词
 - 🔐 **本地加密** —— API Key 用 Android Keystore 加密，无遥测、无追踪
-- 🛡️ **可靠执行** —— 供应商限速 AIMD 与响应头限速、重复调用守卫、崩溃后检查点续跑、工具结果 DATA 栅栏与 taint 审批
+- 🛡️ **可靠执行** —— 供应商限速 AIMD 与响应头限速、重复调用守卫、崩溃后检查点续跑、工具结果 DATA 栅栏与 taint 审批；无障碍命令接收器仅限本应用投递（API 33+ `RECEIVER_NOT_EXPORTED`，旧版签名级权限，其他应用无法驱动无障碍或窃屏）；`script.exec` 仅允许只读命令且读取路径白名单限 `/sdcard` 族与应用自身目录（`/proc`、`/sys`、`/etc`、其他应用私有目录一律拒绝），超时/取消立即终止子进程，审计日志单次原子写入
 - 🧩 **确定性技能重放** —— 技能可声明固定动作序列、参数与终态校验器，零 LLM 调用完成并验证成功；需要验证码/补充输入时暂停等待人工回复后继续
 - 🔌 **本地通知 MCP** —— 仅监听 `127.0.0.1:8765`，通过 MCP JSON-RPC 暴露 `getCurrentNotifications` / `waitForNotification` / `stopWaitingForNotification` / `getNotificationDigest` / `getInterruptDecisions` / `recordInterruptionFeedback` / `dismissNotification` / `dismissNotifications` / `markNotificationsOpened` 与 SSE `notifications/message` 推送；支持 `?level=critical` 分级过滤、先分组再打开、批量清除确认门；Bearer 令牌鉴权、限流与 DNS rebinding 防护
 - 🧭 **零 LLM 通知分级与入口拒收** —— 采集时同步按 priority/category/ongoing 分级（critical / important / informational / noise），无需模型调用；银行、验证码、2FA、健康类包名与自身包、黑/白名单在入口直接拒收，不进入内存、不上送 MCP；文本统一脱敏并截断 500 字

@@ -1,6 +1,7 @@
 package com.cellclaw.service
 
 import android.app.Notification
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -74,11 +75,15 @@ class CellClawNotificationListener : NotificationListenerService() {
         )
 
         val messagingHistory = runCatching {
-            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-                ?.mapNotNull { item ->
-                    (item as? android.os.Bundle)?.getCharSequence("text")?.toString()
-                }
-                .orEmpty()
+            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Bundle::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            }
+            raw?.mapNotNull { item ->
+                (item as? android.os.Bundle)?.getCharSequence("text")?.toString()
+            }.orEmpty()
         }.getOrDefault(emptyList())
 
         val actions = runCatching {
