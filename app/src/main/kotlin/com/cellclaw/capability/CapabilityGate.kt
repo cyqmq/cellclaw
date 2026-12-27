@@ -1,10 +1,8 @@
 package com.cellclaw.capability
 
-import android.content.ComponentName
 import android.content.Context
-import android.provider.Settings
 import com.cellclaw.config.AppConfig
-import com.cellclaw.service.CellClawAccessibility
+import com.cellclaw.service.AccessibilityAvailability
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -93,10 +91,19 @@ class CapabilityGate @Inject constructor(
             if (via != null) return CapabilityDecision(true, via)
 
             val allowedLabels = candidates.joinToString(" / ") { it.label }
+            val hint = when {
+                candidates == listOf(CapabilityTier.ACCESSIBILITY) ->
+                    "请到 系统设置 → 无障碍 → 已下载的服务 → CellClaw 开启后重试。"
+                candidates == listOf(CapabilityTier.SHIZUKU) ->
+                    "请先完成 Shizuku 授权（本版本尚未接入 Shizuku 执行能力）。"
+                candidates == listOf(CapabilityTier.ROOT) ->
+                    "请先授予 Root 权限（本版本尚未接入 Root 执行能力）。"
+                else -> "请授予其中任意一项权限后重试。"
+            }
             return CapabilityDecision(
                 allowed = false,
                 blockedReason = CapabilityBlockReason.MISSING_PERMISSION,
-                message = "能力档位已允许（${allowedLabels}），但对应权限/服务尚未就绪：「${capability.label}」需要「${allowedLabels}」中任意一项已开启。请授予其中一项权限后重试。"
+                message = "能力档位已允许（${allowedLabels}），但对应权限/服务尚未就绪：「${capability.label}」需要「${allowedLabels}」中任意一项已开启。$hint"
             )
         }
     }
@@ -117,15 +124,5 @@ class CapabilityStatusProvider @Inject constructor(
         )
     }
 
-    fun isAccessibilityEnabled(): Boolean {
-        val expected = ComponentName(context, CellClawAccessibility::class.java)
-        val enabled = runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-        }.getOrNull().orEmpty()
-        if (enabled.isEmpty()) return false
-        return enabled.split(':').any { entry ->
-            entry.equals(expected.flattenToString(), ignoreCase = true) ||
-                entry.equals(expected.flattenToShortString(), ignoreCase = true)
-        }
-    }
+    fun isAccessibilityEnabled(): Boolean = AccessibilityAvailability.isEnabled(context)
 }

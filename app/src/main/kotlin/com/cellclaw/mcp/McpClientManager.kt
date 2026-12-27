@@ -151,6 +151,21 @@ class McpClientManager private constructor(
                 }
             }
 
+            // UX-9：刷新开始先为启用但尚无状态的配置发布“连接中”，避免首屏一律显示“未连接”
+            _statuses.update { current ->
+                val next = LinkedHashMap(current)
+                for (config in enabled) {
+                    val existing = next[config.name]
+                    if (existing == null || existing.transport != config.transport) {
+                        next[config.name] = McpServerStatus(
+                            config.name, config.transport, McpClientState.CONNECTING,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    }
+                }
+                next
+            }
+
             // 同一工具前缀只能有一个服务拥有：后到的重名归一化服务标记失败，且绝不清掉先到者的工具
             val prefixOwners = HashMap<String, String>()
             for (config in enabled) {
@@ -198,7 +213,12 @@ class McpClientManager private constructor(
         try {
             val auth = buildAuth(config)
             val transport = transportFactory?.invoke(config, auth) ?: buildTransport(config, auth)
-            val newClient = McpClient(config.name, transport)
+            // UX-3：客户端状态变化（连接/重连/失败）实时回写 statuses StateFlow，设置页无需手动刷新
+            val newClient = McpClient(
+                serverName = config.name,
+                transport = transport,
+                onStateChanged = { newState, error -> onClientStateChanged(config, newState, error) }
+            )
             client = newClient
             newClient.connect()
             val defs = newClient.listTools()
@@ -216,6 +236,25 @@ class McpClientManager private constructor(
                 it + (config.name to McpServerStatus(config.name, config.transport, McpClientState.FAILED, 0, message, System.currentTimeMillis()))
             }
             Breadcrumbs.add("mcp.client.failed ${config.name} ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun onClientStateChanged(config: McpServerConfig, newState: McpClientState, error: String?) {
+        val safeError = error?.let { Redaction.redact(it).take(160) }
+        _statuses.update { current ->
+            val existing = current[config.name]
+            if (existing != null && existing.state == newState && existing.error == safeError) {
+                current
+            } else {
+                current + (config.name to McpServerStatus(
+                    name = config.name,
+                    transport = config.transport,
+                    state = newState,
+                    tools = existing?.tools ?: 0,
+                    error = safeError,
+                    updatedAt = System.currentTimeMillis()
+                ))
+            }
         }
     }
 
@@ -295,7 +334,7 @@ class McpClientManager private constructor(
             next[config.name] = when {
                 !config.enabled -> McpServerStatus(config.name, config.transport, McpClientState.DISCONNECTED, updatedAt = System.currentTimeMillis())
                 existing != null && existing.transport == config.transport -> existing
-                else -> McpServerStatus(config.name, config.transport, McpClientState.FAILED, error = "未连接", updatedAt = System.currentTimeMillis())
+                else -> McpServerStatus(config.name, config.transport, McpClientState.CONNECTING, updatedAt = System.currentTimeMillis())
             }
         }
         _statuses.value = next

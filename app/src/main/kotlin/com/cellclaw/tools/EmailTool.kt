@@ -3,6 +3,7 @@ package com.cellclaw.tools
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.cellclaw.service.AccessibilityAvailability
 import com.cellclaw.service.AccessibilityBridge
 import com.cellclaw.service.CellClawAccessibility
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,6 +34,9 @@ class EmailSendTool @Inject constructor(
         val body = params["body"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'body' parameter")
         ToolInputValidator.validateEmail(to)?.let { return ToolResult.error(it) }
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return ToolResult.error(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE)
+        }
 
         return try {
             // Open Gmail compose with pre-filled fields
@@ -76,7 +80,8 @@ class EmailSendTool @Inject constructor(
     }
 
     private suspend fun tapSendButton(): Boolean {
-        if (!AccessibilityBridge.isServiceConnected) return false
+        // 主进程里 AccessibilityBridge.isServiceConnected 不会随 :a11y 进程更新，改查系统设置里的启用状态
+        if (!AccessibilityAvailability.isEnabled(context)) return false
 
         // Try tapping the Send button by content description (Gmail uses a send icon)
         val attempts = listOf("Send", "send")

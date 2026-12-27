@@ -29,7 +29,8 @@ class McpClient(
     private val transport: McpTransport,
     private val connectAttempts: Int = 3,
     private val retryBaseMs: Long = 400L,
-    private val requestTimeoutMs: Long = McpTransport.DEFAULT_TIMEOUT_MS
+    private val requestTimeoutMs: Long = McpTransport.DEFAULT_TIMEOUT_MS,
+    private val onStateChanged: ((McpClientState, String?) -> Unit)? = null
 ) : Closeable {
     private val handshakeMutex = Mutex()
     private val idGen = AtomicLong(1)
@@ -51,12 +52,10 @@ class McpClient(
                     handshakeMutex.withLock {
                         runCatching {
                             handshake()
-                            state = McpClientState.READY
-                            lastError = null
+                            setState(McpClientState.READY, null)
                             reconnectCount++
                         }.onFailure {
-                            state = McpClientState.RECONNECTING
-                            lastError = it.message
+                            setState(McpClientState.RECONNECTING, it.message)
                         }
                     }
                 }
@@ -65,21 +64,20 @@ class McpClient(
     }
 
     suspend fun connect() {
-        state = McpClientState.CONNECTING
+        setState(McpClientState.CONNECTING, null)
         var last: Throwable? = null
         val attempts = connectAttempts.coerceAtLeast(1)
         for (attempt in 1..attempts) {
             try {
                 transport.start()
                 handshakeMutex.withLock { handshake() }
-                state = McpClientState.READY
-                lastError = null
+                setState(McpClientState.READY, null)
                 return
             } catch (e: EndpointSecurityException) {
                 last = e
                 break // 安全策略拒绝不重试
             } catch (e: kotlinx.coroutines.CancellationException) {
-                state = McpClientState.DISCONNECTED
+                setState(McpClientState.DISCONNECTED, null)
                 throw e
             } catch (e: Exception) {
                 last = e
@@ -88,9 +86,16 @@ class McpClient(
                 }
             }
         }
-        state = McpClientState.FAILED
-        lastError = last?.message
+        setState(McpClientState.FAILED, last?.message)
         throw last ?: IOException("MCP connect failed")
+    }
+
+    /** 状态变化统一入口：同步 state / lastError 并通知管理端更新 UI 状态流（UX-3）。 */
+    private fun setState(next: McpClientState, error: String?) {
+        state = next
+        val visibleError = if (next == McpClientState.FAILED || next == McpClientState.RECONNECTING) error else null
+        lastError = visibleError
+        runCatching { onStateChanged?.invoke(next, visibleError) }
     }
 
     suspend fun listTools(): List<McpToolDef> = withSessionRetry {
@@ -123,7 +128,7 @@ class McpClient(
     }
 
     override fun close() {
-        state = McpClientState.DISCONNECTED
+        setState(McpClientState.DISCONNECTED, null)
         runCatching { transport.close() }
     }
 
@@ -135,7 +140,7 @@ class McpClient(
                 putJsonObject("capabilities") {}
                 putJsonObject("clientInfo") {
                     put("name", "cellclaw")
-                    put("version", "0.15.0")
+                    put("version", "0.16.0")
                 }
             }
         )
@@ -170,8 +175,7 @@ class McpClient(
         } catch (e: McpSessionExpiredException) {
             handshakeMutex.withLock {
                 handshake()
-                state = McpClientState.READY
-                lastError = null
+                setState(McpClientState.READY, null)
             }
             Breadcrumbs.add("mcp.session.reinit $serverName")
             block()

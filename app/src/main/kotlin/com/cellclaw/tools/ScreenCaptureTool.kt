@@ -3,6 +3,7 @@ package com.cellclaw.tools
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import com.cellclaw.service.AccessibilityAvailability
 import com.cellclaw.service.AccessibilityBridge
 import com.cellclaw.service.CellClawAccessibility
 import com.cellclaw.service.overlay.OverlayVisibilityController
@@ -28,6 +29,9 @@ Use vision.analyze to analyze the screenshot content with AI."""
     )
 
     override suspend fun execute(params: JsonObject): ToolResult {
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return ToolResult.error(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE)
+        }
         return try {
             val includeBase64 = params["include_base64"]?.jsonPrimitive?.booleanOrNull ?: false
 
@@ -48,7 +52,9 @@ Use vision.analyze to analyze the screenshot content with AI."""
             val success = result["success"]?.jsonPrimitive?.booleanOrNull ?: false
 
             if (!success) {
-                return ToolResult.error(result["error"]?.jsonPrimitive?.contentOrNull ?: "Screenshot failed")
+                return ToolResult.error(
+                    ToolPreconditions.accessibilityError(result["error"]?.jsonPrimitive?.contentOrNull ?: "Screenshot failed")
+                )
             }
 
             val filePath = result["file_path"]?.jsonPrimitive?.contentOrNull

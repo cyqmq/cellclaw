@@ -38,6 +38,8 @@ class CapabilityGateTest {
         assertEquals("missing_permission", d.blockedReason!!.wire)
         assertTrue(d.message.contains("权限/服务尚未就绪"))
         assertTrue(d.message.contains("无障碍"))
+        // 修复指引：直接告诉用户去哪里开无障碍
+        assertTrue(d.message.contains("系统设置 → 无障碍"))
     }
 
     @Test

@@ -420,7 +420,11 @@ fun HubSettingsScreen(
                     ClawToggleRow(
                         icon = Icons.Rounded.NotificationsActive,
                         title = "通知栏提问",
-                        subtitle = "在通知栏直接输入问题、查看回复",
+                        subtitle = when {
+                            !hasNotificationPermission -> "需要通知权限才能开启：点按后会跳转系统授权或应用通知设置"
+                            notificationReplyEnabled -> "在通知栏直接输入问题、查看回复"
+                            else -> "已关闭；开启后可在通知栏直接输入问题、查看回复"
+                        },
                         checked = notificationReplyEnabled,
                         onCheckedChange = { enabled ->
                             if (!enabled) {
@@ -599,12 +603,14 @@ fun HubSettingsScreen(
                             "未配置；可连接 http / SSE / stdio 外部 MCP 服务，工具以 mcp__服务__工具 注册并默认需审批"
                         } else {
                             mcpClientConfigs.joinToString("，") { cfg ->
-                                "${cfg.name}（${mcpClientStatuses[cfg.name]?.state?.wire ?: "未连接"}）"
+                                "${cfg.name}（${mcpStatusLabel(cfg, mcpClientStatuses[cfg.name])}）"
                             }
                         },
                         tint = MaterialTheme.colorScheme.secondary,
                         onClick = {
                             viewModel.refreshMcpClientConfigs()
+                            // 打开列表时后台重试连接，状态由 mcpClientManager.statuses StateFlow 实时驱动
+                            viewModel.refreshMcpClients()
                             showMcpClientDialog = true
                         }
                     )
@@ -1001,9 +1007,7 @@ fun HubSettingsScreen(
                             val status = mcpClientStatuses[cfg.name]
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "${cfg.name} · ${cfg.transport} · ${status?.state?.wire ?: "未连接"}" +
-                                        (status?.tools?.takeIf { it > 0 }?.let { " · $it 个工具" } ?: "") +
-                                        (status?.error?.let { " · ${it.take(60)}" } ?: ""),
+                                    text = "${cfg.name} · ${cfg.transport} · ${mcpStatusLabel(cfg, status)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
@@ -1049,6 +1053,25 @@ fun HubSettingsScreen(
                 }
             }
         )
+    }
+}
+
+/** 把 MCP 客户端状态翻译成用户可读文案（UX-3 / UX-9：状态实时来自 StateFlow，缺失时显示连接中/已停用）。 */
+private fun mcpStatusLabel(
+    config: com.cellclaw.mcp.McpServerConfig,
+    status: com.cellclaw.mcp.McpServerStatus?
+): String {
+    if (!config.enabled) return "已停用"
+    if (status == null) return "连接中…"
+    return when (status.state) {
+        com.cellclaw.mcp.McpClientState.READY ->
+            "已连接" + (status.tools.takeIf { it > 0 }?.let { " · $it 个工具" } ?: "")
+        com.cellclaw.mcp.McpClientState.CONNECTING -> "连接中…"
+        com.cellclaw.mcp.McpClientState.RECONNECTING ->
+            "重连中…" + (status.error?.takeIf { it.isNotBlank() }?.let { "（${it.take(40)}）" } ?: "")
+        com.cellclaw.mcp.McpClientState.FAILED ->
+            "连接失败" + (status.error?.takeIf { it.isNotBlank() }?.let { "：${it.take(48)}" } ?: "")
+        com.cellclaw.mcp.McpClientState.DISCONNECTED -> "未连接"
     }
 }
 

@@ -3,6 +3,7 @@ package com.cellclaw.tools
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import com.cellclaw.service.AccessibilityAvailability
 import com.cellclaw.service.AccessibilityBridge
 import com.cellclaw.service.CellClawAccessibility
 import com.cellclaw.service.overlay.OverlayVisibilityController
@@ -108,6 +109,10 @@ Requires accessibility permission enabled in system settings."""
     override suspend fun execute(params: JsonObject): ToolResult {
         val action = params["action"]?.jsonPrimitive?.content
             ?: return ToolResult.error("Missing 'action' parameter")
+        // UX-1 预检：无障碍未开启时立即返回带修复指引的错误，不再空等 awaitResult 超时
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return ToolResult.error(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE)
+        }
 
         return try {
             // Hide overlay for tap/swipe so it doesn't interfere with gestures
@@ -135,7 +140,9 @@ Requires accessibility permission enabled in system settings."""
             if (success) {
                 ToolResult.success(result)
             } else {
-                ToolResult.error(result["error"]?.jsonPrimitive?.contentOrNull ?: "Action failed")
+                ToolResult.error(
+                    ToolPreconditions.accessibilityError(result["error"]?.jsonPrimitive?.contentOrNull ?: "Action failed")
+                )
             }
         } catch (e: Exception) {
             ToolResult.error("Automation failed: ${e.message}")
@@ -162,6 +169,9 @@ Use this to understand what's on screen before deciding what action to take."""
     )
 
     override suspend fun execute(params: JsonObject): ToolResult {
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return ToolResult.error(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE)
+        }
         return try {
             val (receiver, deferred) = AccessibilityBridge.createReceiver()
             val waitMs = params["wait_ms"]?.jsonPrimitive?.longOrNull ?: 0
@@ -179,7 +189,9 @@ Use this to understand what's on screen before deciding what action to take."""
             val result = AccessibilityBridge.awaitResult(deferred, timeoutMs)
 
             if (result.containsKey("error") && !result.containsKey("elements")) {
-                ToolResult.error(result["error"]?.jsonPrimitive?.contentOrNull ?: "Read failed")
+                ToolResult.error(
+                    ToolPreconditions.accessibilityError(result["error"]?.jsonPrimitive?.contentOrNull ?: "Read failed")
+                )
             } else {
                 ToolResult.success(result)
             }

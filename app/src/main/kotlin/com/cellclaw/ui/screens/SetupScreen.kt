@@ -709,11 +709,13 @@ private fun ModeStep(
                 )
             }
             else -> {
-                ClawPrimaryButton(
-                    text = "先选一种用法",
-                    onClick = {},
-                    enabled = false,
-                    modifier = Modifier.fillMaxWidth()
+                // UX-5：未选择用法时不再显示禁用且 onClick 为空的“死按钮”，改为明确指引
+                Text(
+                    "请先在上方选择一种用法：点选「只在 CellClaw 里聊天」或「全局助手」后继续。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                 )
             }
         }

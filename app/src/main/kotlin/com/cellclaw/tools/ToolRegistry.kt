@@ -37,7 +37,10 @@ class ToolRegistry @Inject constructor() {
     fun names(): Set<String> = tools.keys.toSet()
 
     /** Convert all registered tools to the format needed by AI provider APIs */
-    fun toApiSchema(): List<ToolApiDefinition> = tools.values.map { tool ->
+    fun toApiSchema(): List<ToolApiDefinition> = toApiSchema(all())
+
+    /** Convert the given (e.g. runtime-available) tools to the format needed by AI provider APIs */
+    fun toApiSchema(tools: List<Tool>): List<ToolApiDefinition> = tools.map { tool ->
         ToolApiDefinition(
             name = tool.name,
             description = tool.description,

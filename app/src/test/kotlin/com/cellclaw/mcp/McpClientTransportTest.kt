@@ -417,6 +417,23 @@ class McpClientTransportTest {
     }
 
     @Test
+    fun `client reports state transitions for live status updates`() = runTest {
+        val states = mutableListOf<McpClientState>()
+        val client = McpClient(
+            serverName = "cb",
+            transport = FakeMcpTransport(fakeResponder()),
+            connectAttempts = 1,
+            onStateChanged = { state, _ -> states += state }
+        )
+        client.connect()
+        client.close()
+        assertEquals(
+            listOf(McpClientState.CONNECTING, McpClientState.READY, McpClientState.DISCONNECTED),
+            states
+        )
+    }
+
+    @Test
     fun `streamable http transport appends query token on same origin requests`() = runBlocking {
         val server = MiniHttpMcpServer()
         val transport = StreamableHttpTransport(

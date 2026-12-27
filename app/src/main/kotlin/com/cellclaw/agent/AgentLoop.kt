@@ -28,6 +28,9 @@ import com.cellclaw.skills.SkillReplayCallbacks
 import com.cellclaw.skills.SkillReplayEngine
 import com.cellclaw.skills.SkillReplayOutcome
 import com.cellclaw.skills.PendingSkillGate
+import com.cellclaw.tools.Tool
+import com.cellclaw.tools.ToolApiDefinition
+import com.cellclaw.tools.ToolAvailability
 import com.cellclaw.tools.ToolInputValidator
 import com.cellclaw.tools.ToolRegistry
 import com.cellclaw.tools.ToolResult
@@ -64,7 +67,8 @@ class AgentLoop @Inject constructor(
     private val openRouterQuotaClient: OpenRouterQuotaClient,
     private val skillReplayEngine: SkillReplayEngine,
     private val skillGateStore: SkillGateStore,
-    private val capabilityGate: CapabilityGate
+    private val capabilityGate: CapabilityGate,
+    private val toolAvailability: ToolAvailability
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
@@ -537,8 +541,11 @@ class AgentLoop @Inject constructor(
             }
 
             val includeSensitiveMemory = !activeIsCloud || forceLocalTurn
+            // UX-2：只向模型暴露当前真正可用的工具（能力档 / 无障碍 / 运行时权限 / 硬件均满足），避免模型反复试错
+            val availableTools = toolAvailability.filterAvailable(toolRegistry.all())
+            val availableToolNames = availableTools.map { it.name }.toSet()
             val systemPrompt = buildString {
-                append(identity.buildSystemPrompt(toolRegistry, includeSensitiveMemory = includeSensitiveMemory))
+                append(identity.buildSystemPrompt(toolRegistry, includeSensitiveMemory = includeSensitiveMemory, tools = availableTools))
                 append(skillRegistry.buildSkillsPrompt())
                 if (activeSkill != null) append(skillRegistry.buildActiveSkillPrompt(activeSkill))
                 if (autoEvidenceText.isNotBlank()) {
@@ -581,7 +588,7 @@ class AgentLoop @Inject constructor(
             val request = CompletionRequest(
                 systemPrompt = systemPrompt,
                 messages = requestMessages,
-                tools = toolRegistry.toApiSchema(),
+                tools = toolRegistry.toApiSchema(availableTools),
                 maxTokens = 4096
             )
             val sentRequest = if (activeIsCloud && !forceLocalTurn) {
@@ -626,7 +633,7 @@ class AgentLoop @Inject constructor(
             var finalContent = response.content
             var parsedFencedCall = false
             if (localTurn && toolCalls.isEmpty() && rawVisibleText.isNotBlank()) {
-                FencedToolCallParser.parse(rawVisibleText, toolRegistry.names())?.let { parsed ->
+                FencedToolCallParser.parse(rawVisibleText, availableToolNames)?.let { parsed ->
                     val call = ContentBlock.ToolUse(
                         id = "fenced_${java.util.UUID.randomUUID().toString().take(8)}",
                         name = parsed.name,
@@ -791,7 +798,8 @@ class AgentLoop @Inject constructor(
                     }
 
                     // 能力档位门：锁定档位不足 → tier_locked（提示显式提升档位）；档位足够但权限未就绪 → missing_permission
-                    val toolCapability = toolRegistry.get(call.name)?.capability ?: ToolCapability.STANDARD
+                    val toolObj = toolRegistry.get(call.name)
+                    val toolCapability = toolObj?.capability ?: ToolCapability.STANDARD
                     val capabilityDecision = capabilityGate.check(toolCapability)
                     if (!capabilityDecision.allowed) {
                         Breadcrumbs.add("capability.block ${call.name} reason=${capabilityDecision.blockedReason?.wire}")
@@ -805,6 +813,39 @@ class AgentLoop @Inject constructor(
                         )
                         toolResults.add(ContentBlock.ToolResult(call.id, blockedText, isError = true))
                         toolSummaries.add("能力档位拦截「${ToolCatalog.meta(call.name).title}」：${capabilityDecision.blockedReason?.wire}")
+                        checkpointResults.add(CheckpointToolResult(call.id, blockedText, true))
+                        if (!heartbeatRun) {
+                            checkpointStore.save(
+                                conversationId,
+                                AgentCheckpoint(
+                                    phase = AgentCheckpoint.PHASE_AWAITING_TOOLS,
+                                    step = iterations,
+                                    model = modelLabel,
+                                    pending = toolCalls.drop(callIndex + 1).map {
+                                        CheckpointToolCall(it.id, it.name, it.input.toString())
+                                    },
+                                    completedResults = checkpointResults
+                                )
+                            )
+                        }
+                        if (!heartbeatRun) _events.emit(AgentEvent.ToolCallDenied(call.name))
+                        continue
+                    }
+
+                    // UX-1 / UX-2：运行时不可用（缺权限 / 无硬件 / 无障碍未开启）直接返回带修复指引的阻断，不让工具空等
+                    val unavailableReason = toolObj?.let { toolAvailability.unavailableReason(it) }
+                    if (unavailableReason != null) {
+                        Breadcrumbs.add("tool.unavailable ${call.name}")
+                        val blockedText = TaintPolicy.fence(
+                            fenceNonce, call.name,
+                            buildJsonObject {
+                                put("blocked", true)
+                                put("blocked_reason", "unavailable")
+                                put("message", unavailableReason)
+                            }.toString()
+                        )
+                        toolResults.add(ContentBlock.ToolResult(call.id, blockedText, isError = true))
+                        toolSummaries.add("工具暂不可用「${ToolCatalog.meta(call.name).title}」：${unavailableReason.take(120)}")
                         checkpointResults.add(CheckpointToolResult(call.id, blockedText, true))
                         if (!heartbeatRun) {
                             checkpointStore.save(

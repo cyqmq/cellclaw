@@ -2,8 +2,10 @@ package com.cellclaw.screen
 
 import android.content.Context
 import android.content.Intent
+import com.cellclaw.service.AccessibilityAvailability
 import com.cellclaw.service.AccessibilityBridge
 import com.cellclaw.service.CellClawAccessibility
+import com.cellclaw.tools.ToolPreconditions
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +33,9 @@ class ScreenContextReader @Inject constructor(
     )
 
     suspend fun read(): Result<ScreenContext> = withContext(Dispatchers.IO) {
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return@withContext Result.failure(IllegalStateException(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE))
+        }
         try {
             val (receiver, deferred) = AccessibilityBridge.createReceiver()
             val intent = Intent(CellClawAccessibility.ACTION_COMMAND).apply {
@@ -45,7 +50,7 @@ class ScreenContextReader @Inject constructor(
                 return@withContext Result.failure(
                     IllegalStateException(
                         if (error.contains("Timeout", ignoreCase = true)) {
-                            "读取屏幕超时，请确认已开启 CellClaw 的无障碍服务"
+                            ToolPreconditions.ACCESSIBILITY_DISCONNECTED_MESSAGE
                         } else {
                             error
                         }

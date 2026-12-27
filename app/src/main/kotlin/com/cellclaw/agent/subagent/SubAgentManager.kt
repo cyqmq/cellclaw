@@ -12,6 +12,7 @@ import com.cellclaw.provider.Role
 import com.cellclaw.security.Redaction
 import com.cellclaw.tools.Tool
 import com.cellclaw.tools.ToolApiDefinition
+import com.cellclaw.tools.ToolAvailability
 import com.cellclaw.tools.ToolRegistry
 import com.cellclaw.tools.ToolResult
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -49,6 +50,7 @@ class SubAgentManager private constructor(
     private val toolRegistryProvider: () -> ToolRegistry,
     private val autonomyPolicy: AutonomyPolicy,
     private val notifier: SubAgentResultNotifier,
+    private val isToolAvailable: (Tool) -> Boolean,
     private val scope: CoroutineScope,
     private val clock: () -> Long
 ) {
@@ -59,9 +61,10 @@ class SubAgentManager private constructor(
         llm: SubAgentLlm,
         toolRegistryProvider: javax.inject.Provider<ToolRegistry>,
         autonomyPolicy: AutonomyPolicy,
-        notifier: SubAgentResultNotifier
+        notifier: SubAgentResultNotifier,
+        toolAvailability: ToolAvailability
     ) : this(
-        llm, { toolRegistryProvider.get() }, autonomyPolicy, notifier,
+        llm, { toolRegistryProvider.get() }, autonomyPolicy, notifier, { toolAvailability.isAvailable(it) },
         CoroutineScope(SupervisorJob() + Dispatchers.IO), System::currentTimeMillis
     )
 
@@ -71,7 +74,7 @@ class SubAgentManager private constructor(
         autonomyPolicy: AutonomyPolicy,
         notifier: SubAgentResultNotifier,
         scope: CoroutineScope
-    ) : this(llm, { toolRegistry }, autonomyPolicy, notifier, scope, System::currentTimeMillis)
+    ) : this(llm, { toolRegistry }, autonomyPolicy, notifier, { true }, scope, System::currentTimeMillis)
 
     private class Entry(
         @Volatile var info: SubAgentInfo,
@@ -93,7 +96,10 @@ class SubAgentManager private constructor(
         synchronized(lock) {
             val running = agents.values.count { it.info.running }
             if (running >= MAX_CONCURRENT) {
-                throw IllegalStateException("同时运行的子代理已达上限（$MAX_CONCURRENT），请等待完成或先取消")
+                throw IllegalStateException(
+                    "同时运行的子代理已达上限（$MAX_CONCURRENT）。可等待现有子代理完成（用 list_agents 查看进度），" +
+                        "或先用 cancel_agent 取消不需要的子代理后重试。"
+                )
             }
             pruneLocked()
             val id = "sub_" + UUID.randomUUID().toString().replace("-", "").take(8)
@@ -309,6 +315,8 @@ class SubAgentManager private constructor(
     private fun allowedTools(template: SubAgentTemplate): List<Tool> =
         template.toolWhitelist.mapNotNull { name ->
             val tool = toolRegistry.get(name) ?: return@mapNotNull null
+            // 当前设备不可用的工具（缺权限/无硬件/能力档被锁）不提供给子代理
+            if (!isToolAvailable(tool)) return@mapNotNull null
             when (template.approvalPolicy) {
                 SubAgentApprovalPolicy.SAFE_ONLY ->
                     if (autonomyPolicy.getPolicy(name) == ToolApprovalPolicy.AUTO) tool else null

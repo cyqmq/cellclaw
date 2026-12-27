@@ -3,6 +3,7 @@ package com.cellclaw.tools
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.cellclaw.service.AccessibilityAvailability
 import com.cellclaw.service.AccessibilityBridge
 import com.cellclaw.service.CellClawAccessibility
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -113,6 +114,9 @@ Must have a chat open in the foreground."""
     )
 
     override suspend fun execute(params: JsonObject): ToolResult {
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return ToolResult.error(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE)
+        }
         return try {
             val waitMs = params["wait_ms"]?.jsonPrimitive?.longOrNull ?: 500
             val (receiver, deferred) = AccessibilityBridge.createReceiver()
@@ -129,7 +133,9 @@ Must have a chat open in the foreground."""
             val result = AccessibilityBridge.awaitResult(deferred, waitMs + 5000)
 
             if (result.containsKey("error") && !result.containsKey("elements")) {
-                return ToolResult.error(result["error"]?.jsonPrimitive?.contentOrNull ?: "Read failed")
+                return ToolResult.error(
+                    ToolPreconditions.accessibilityError(result["error"]?.jsonPrimitive?.contentOrNull ?: "Read failed")
+                )
             }
 
             // Parse elements into chat messages
@@ -211,6 +217,9 @@ Must have a chat open in the foreground with a visible input field."""
     override suspend fun execute(params: JsonObject): ToolResult {
         val message = params["message"]?.jsonPrimitive?.contentOrNull
             ?: return ToolResult.error("Missing 'message' parameter")
+        if (!AccessibilityAvailability.isEnabled(context)) {
+            return ToolResult.error(ToolPreconditions.ACCESSIBILITY_DISABLED_MESSAGE)
+        }
 
         return try {
             // Step 1: Find and tap the input field
