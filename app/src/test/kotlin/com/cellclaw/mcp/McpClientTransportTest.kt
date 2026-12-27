@@ -1,6 +1,11 @@
 package com.cellclaw.mcp
 
 import com.cellclaw.tools.ToolRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -26,6 +31,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -231,11 +237,16 @@ private class MiniHttpMcpServer {
 }
 
 /** 极简旧版 SSE MCP 服务端：/sse 推 endpoint 与 message，/messages 接收 JSON-RPC 并回推响应。 */
-private class MiniSseMcpServer {
+private class MiniSseMcpServer(
+    private val endpointData: String = "/messages?sid=1",
+    @Volatile var ignoreToolsCall: Boolean = false
+) {
     private val server = RawHttpServer { exchange -> route(exchange) }
     val sseUrl: String get() = "http://127.0.0.1:${server.port}/sse"
     val initializeCount = AtomicInteger(0)
     val sseConnectCount = AtomicInteger(0)
+    val sseTargets: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val messageTargets: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     private class StreamHandle {
         val queue = LinkedBlockingQueue<String>()
@@ -253,11 +264,12 @@ private class MiniSseMcpServer {
 
     private fun handleSse(exchange: RawExchange) {
         sseConnectCount.incrementAndGet()
+        sseTargets += exchange.target
         val handle = StreamHandle()
         streams += handle
         try {
             exchange.startStream("text/event-stream; charset=utf-8")
-            exchange.writeChunk("event: endpoint\ndata: /messages?sid=1\n\n")
+            exchange.writeChunk("event: endpoint\ndata: $endpointData\n\n")
             while (true) {
                 val frame = handle.queue.poll(2, TimeUnit.SECONDS) ?: continue
                 if (frame == "CLOSE") break
@@ -271,6 +283,7 @@ private class MiniSseMcpServer {
     }
 
     private fun handleMessages(exchange: RawExchange) {
+        messageTargets += exchange.target
         val body = exchange.body.toString(Charsets.UTF_8)
         val obj = testJson.parseToJsonElement(body).jsonObject
         val method = obj["method"]?.jsonPrimitive?.contentOrNull
@@ -284,6 +297,7 @@ private class MiniSseMcpServer {
             "notifications/initialized" -> Unit
             "tools/list" -> push(rpcResult(id, """{"tools":[{"name":"echo","description":"Echo","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}]}"""))
             "tools/call" -> {
+                if (ignoreToolsCall) return
                 val text = obj["params"]?.jsonObject?.get("arguments")?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
                 push(rpcResult(id, """{"content":[{"type":"text","text":"sse-pong:$text"}],"isError":false}"""))
             }
@@ -326,7 +340,7 @@ private class FakeMcpTransport(
     override val label: String = "fake"
     @Volatile var closed: Boolean = false
         private set
-    override fun request(message: JsonObject, timeoutMs: Long): JsonObject? = handler(message)
+    override suspend fun request(message: JsonObject, timeoutMs: Long): JsonObject? = handler(message)
     override fun close() {
         closed = true
     }
@@ -348,7 +362,7 @@ private fun fakeResponder(onCall: (JsonObject) -> Unit = {}): (JsonObject) -> Js
 class McpClientTransportTest {
 
     @Test
-    fun `streamable http client handshakes lists tools calls them and reinitializes expired session`() {
+    fun `streamable http client handshakes lists tools calls them and reinitializes expired session`() = runBlocking {
         val server = MiniHttpMcpServer()
         val client = McpClient("mini", StreamableHttpTransport(server.url.toHttpUrl(), emptyMap()), connectAttempts = 1)
         try {
@@ -383,24 +397,46 @@ class McpClientTransportTest {
     }
 
     @Test
-    fun `public http with bearer token is refused before any network exchange`() {
-        val transport = StreamableHttpTransport(
-            "http://example.com/mcp".toHttpUrl(),
-            mapOf("Authorization" to "Bearer secret-token")
-        )
+    fun `public http is refused before any network exchange even without credentials`() = runBlocking {
         val message = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", 1)
             put("method", "ping")
         }
-        val error = runCatching { transport.request(message, 2_000) }.exceptionOrNull()
+        // 带 Bearer 令牌：报敏感头
+        val withToken = StreamableHttpTransport("http://example.com/mcp".toHttpUrl(), mapOf("Authorization" to "Bearer secret-token"))
+        val error = runCatching { withToken.request(message, 2_000) }.exceptionOrNull()
         assertTrue("expected EndpointSecurityException, got $error", error is EndpointSecurityException)
         assertTrue(error!!.message!!.contains("cleartext HTTP"))
         assertFalse(error.message!!.contains("secret-token"))
+        // 不带任何敏感头：公网明文同样拒绝
+        val plain = StreamableHttpTransport("http://example.com/mcp".toHttpUrl(), emptyMap())
+        val plainError = runCatching { plain.request(message, 2_000) }.exceptionOrNull()
+        assertTrue("expected EndpointSecurityException, got $plainError", plainError is EndpointSecurityException)
+        assertTrue(plainError!!.message!!.contains("Refusing cleartext HTTP to public host"))
     }
 
     @Test
-    fun `cross host redirect strips authorization but keeps non sensitive headers`() {
+    fun `streamable http transport appends query token on same origin requests`() = runBlocking {
+        val server = MiniHttpMcpServer()
+        val transport = StreamableHttpTransport(
+            server.url.toHttpUrl(),
+            emptyMap(),
+            queryParams = mapOf("api_key" to "q1")
+        )
+        val client = McpClient("http-query", transport, connectAttempts = 1)
+        try {
+            client.connect()
+            assertTrue(server.requests.isNotEmpty())
+            assertTrue(server.requests.all { it.path.contains("api_key=q1") })
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `cross host redirect strips authorization but keeps non sensitive headers`() = runBlocking {
         val seenAuth = AtomicReference<String?>("unset")
         val seenTrace = AtomicReference<String?>("unset")
         val target = RawHttpServer { exchange ->
@@ -436,7 +472,7 @@ class McpClientTransportTest {
     }
 
     @Test
-    fun `legacy sse transport connects calls tools and reconnects with re-handshake`() {
+    fun `legacy sse transport connects calls tools and reconnects with re-handshake`() = runBlocking {
         val server = MiniSseMcpServer()
         val transport = SseMcpTransport(
             server.sseUrl.toHttpUrl(),
@@ -459,7 +495,7 @@ class McpClientTransportTest {
             server.closeCurrentStreams()
             val deadline = System.currentTimeMillis() + 8_000L
             while (System.currentTimeMillis() < deadline && (server.initializeCount.get() < 2 || client.reconnectCount < 1)) {
-                Thread.sleep(50)
+                delay(50)
             }
             assertTrue(
                 "expected reconnect + reinitialize, inits=${server.initializeCount.get()} reconnects=${client.reconnectCount} conns=${server.sseConnectCount.get()}",
@@ -479,7 +515,75 @@ class McpClientTransportTest {
     }
 
     @Test
-    fun `stdio transport speaks json rpc with a child process`() {
+    fun `sse transport rejects cross origin endpoint without leaking bearer token`() = runBlocking {
+        val foreignHits = AtomicInteger(0)
+        val foreign = RawHttpServer { exchange ->
+            foreignHits.incrementAndGet()
+            exchange.respond(200, "application/json", "{}")
+        }
+        val server = MiniSseMcpServer(endpointData = "http://localhost:${foreign.port}/messages")
+        try {
+            val transport = SseMcpTransport(server.sseUrl.toHttpUrl(), mapOf("Authorization" to "Bearer secret-token"))
+            val client = McpClient("evil-sse", transport, connectAttempts = 1)
+            val error = runCatching { client.connect() }.exceptionOrNull()
+            assertNotNull(error)
+            assertTrue("unexpected: $error", error!!.message!!.contains("Cross-origin SSE endpoint rejected"))
+            // 第三方服务没有收到任何请求（更没有收到 Bearer 令牌）
+            assertEquals(0, foreignHits.get())
+            assertEquals(0, server.messageTargets.size)
+            client.close()
+        } finally {
+            server.close()
+            foreign.close()
+        }
+    }
+
+    @Test
+    fun `sse transport appends query token only to same origin sse and messages requests`() = runBlocking {
+        val server = MiniSseMcpServer()
+        val transport = SseMcpTransport(
+            server.sseUrl.toHttpUrl(),
+            emptyMap(),
+            queryParams = mapOf("api_key" to "qtoken-123")
+        )
+        val client = McpClient("sse-query", transport, connectAttempts = 1)
+        try {
+            client.connect()
+            val result = client.callTool("echo", buildJsonObject { put("text", "hi") })
+            assertEquals("sse-pong:hi", result.text())
+            assertTrue(server.sseTargets.isNotEmpty())
+            assertTrue(server.sseTargets.all { it.contains("api_key=qtoken-123") })
+            assertTrue(server.messageTargets.isNotEmpty())
+            assertTrue(server.messageTargets.all { it.contains("sid=1") && it.contains("api_key=qtoken-123") })
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `sse request responds to coroutine cancellation`() = runBlocking {
+        val server = MiniSseMcpServer(ignoreToolsCall = true)
+        val transport = SseMcpTransport(server.sseUrl.toHttpUrl(), emptyMap())
+        val client = McpClient("sse-cancel", transport, connectAttempts = 1, requestTimeoutMs = 5_000)
+        try {
+            client.connect()
+            val started = System.currentTimeMillis()
+            val job = launch(Dispatchers.Default) {
+                runCatching { client.callTool("echo", buildJsonObject { put("text", "never") }) }
+            }
+            delay(200)
+            job.cancelAndJoin()
+            val elapsed = System.currentTimeMillis() - started
+            assertTrue("cancellation took too long: ${elapsed}ms", elapsed < 3_000)
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `stdio transport speaks json rpc with a child process`() = runBlocking {
         val dir = Files.createTempDirectory("cellclaw-mcp-stdio").toFile()
         val source = File(dir, "FakeMcpStdioServer.java")
         source.writeText(FAKE_STDIO_SERVER_JAVA)
@@ -507,21 +611,14 @@ class McpClientTransportTest {
         }
     }
 
-    private fun findJdkTool(name: String): String? {
-        val exe = if (System.getProperty("os.name").lowercase().contains("win")) "$name.exe" else name
-        val home = File(System.getProperty("java.home"))
-        return listOf(File(home, "bin/$exe"), File(home.parentFile, "bin/$exe"))
-            .firstOrNull { it.isFile }
-            ?.absolutePath
-    }
-
     @Test
     fun `manager registers remote tools as mcp server tool and unregisters on removal`() = runTest {
         val registry = ToolRegistry()
         val store = FakeStore(listOf(McpServerConfig(name = "demo svc", transport = "http", url = "https://demo.example/mcp")))
         val transports = mutableListOf<FakeMcpTransport>()
-        val manager = McpClientManager(registry, store) { _, headers ->
-            assertTrue(headers.isEmpty())
+        val manager = McpClientManager(registry, store) { _, auth ->
+            assertTrue(auth.headers.isEmpty())
+            assertTrue(auth.queryParams.isEmpty())
             FakeMcpTransport(fakeResponder()).also { transports += it }
         }
         manager.refresh()
@@ -553,6 +650,92 @@ class McpClientTransportTest {
     }
 
     @Test
+    fun `manager supports custom headers and bearer basic header query token modes`() = runTest {
+        val registry = ToolRegistry()
+        val tokens = mutableMapOf(
+            "s-bearer" to "t1",
+            "s-basic" to "user:pass",
+            "s-header" to "tok-header",
+            "s-query" to "tok-query",
+            "s-custom" to "tok-custom"
+        )
+        fun config(name: String, mode: String, param: String = "", headers: Map<String, String> = emptyMap()) =
+            McpServerConfig(
+                name = name, transport = "http", url = "https://$name.example/mcp",
+                headers = headers, tokenMode = mode, tokenParam = param
+            )
+        val store = FakeStore(
+            listOf(
+                config("s-bearer", "bearer"),
+                config("s-basic", "basic"),
+                config("s-header", "header", "X-Custom-Key"),
+                config("s-query", "query", "api_key", mapOf("X-Workspace" to "w1")),
+                config("s-custom", "bearer", headers = mapOf("X-Trace" to "t1"))
+            ),
+            tokens
+        )
+        val captured = mutableMapOf<String, McpRequestAuth>()
+        val manager = McpClientManager(registry, store) { cfg, auth ->
+            captured[cfg.name] = auth
+            FakeMcpTransport(fakeResponder())
+        }
+        manager.refresh()
+
+        assertEquals(mapOf("Authorization" to "Bearer t1"), captured["s-bearer"]!!.headers)
+        assertTrue(captured["s-bearer"]!!.queryParams.isEmpty())
+
+        val basic = captured["s-basic"]!!.headers["Authorization"]!!
+        assertTrue(basic.startsWith("Basic "))
+        assertEquals("cellclaw:user:pass", String(Base64.getDecoder().decode(basic.removePrefix("Basic "))))
+
+        assertEquals("tok-header", captured["s-header"]!!.headers["X-Custom-Key"])
+        assertTrue(captured["s-header"]!!.headers.keys.none { it.lowercase() == "authorization" })
+
+        assertEquals("tok-query", captured["s-query"]!!.queryParams["api_key"])
+        assertTrue(captured["s-query"]!!.headers.keys.none { it.lowercase() == "authorization" })
+        assertEquals("w1", captured["s-query"]!!.headers["X-Workspace"])
+
+        assertEquals("Bearer tok-custom", captured["s-custom"]!!.headers["Authorization"])
+        assertEquals("t1", captured["s-custom"]!!.headers["X-Trace"])
+        assertTrue(manager.statuses.value.values.all { it.state == McpClientState.READY })
+    }
+
+    @Test
+    fun `manager rejects colliding sanitized server prefixes without overwriting tools`() = runTest {
+        val registry = ToolRegistry()
+        val store = FakeStore(
+            listOf(
+                McpServerConfig(name = "my server", transport = "http", url = "https://a.example/mcp"),
+                McpServerConfig(name = "my_server", transport = "http", url = "https://b.example/mcp")
+            )
+        )
+        val calledFor = mutableListOf<String>()
+        val manager = McpClientManager(registry, store) { cfg, _ ->
+            calledFor += cfg.name
+            FakeMcpTransport(fakeResponder())
+        }
+        manager.refresh()
+
+        // 后到的归一化重名服务直接跳过，不建立连接
+        assertEquals(listOf("my server"), calledFor)
+        assertEquals(McpClientState.READY, manager.statuses.value["my server"]!!.state)
+        val conflict = manager.statuses.value["my_server"]!!
+        assertEquals(McpClientState.FAILED, conflict.state)
+        assertTrue(conflict.error!!, conflict.error!!.contains("前缀冲突"))
+        // 先到者的工具没有被覆盖或清空
+        val tool = registry.get("mcp__my_server__echo")
+        assertTrue(tool is McpRemoteTool)
+        assertEquals("my server", (tool as McpRemoteTool).serverName)
+
+        // 新增/更新时同样拒绝前缀冲突（my.server 与 my_server 同前缀）
+        val error = runCatching {
+            manager.upsertServer(McpServerConfig(name = "my.server", transport = "http", url = "https://c.example/mcp"))
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error!!.message!!.contains("冲突"))
+    }
+
+    @Test
     fun `manager refuses public http server carrying bearer token before any request`() = runTest {
         val registry = ToolRegistry()
         val store = FakeStore(
@@ -566,6 +749,14 @@ class McpClientTransportTest {
         assertTrue(status.error!!, status.error!!.contains("cleartext HTTP"))
         assertTrue(registry.names().none { it.startsWith("mcp__pub__") })
         assertTrue(manager.connectedServerNames().isEmpty())
+    }
+
+    private fun findJdkTool(name: String): String? {
+        val exe = if (System.getProperty("os.name").lowercase().contains("win")) "$name.exe" else name
+        val home = File(System.getProperty("java.home"))
+        return listOf(File(home, "bin/$exe"), File(home.parentFile, "bin/$exe"))
+            .firstOrNull { it.isFile }
+            ?.absolutePath
     }
 
     private companion object {

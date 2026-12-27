@@ -302,7 +302,7 @@ class NotificationMcpServer @Inject constructor(
                     }
                     putJsonObject("serverInfo") {
                         put("name", "cellclaw-notification-mcp")
-                        put("version", "0.13.0")
+                        put("version", "0.14.0")
                     }
                 }
                 RpcResponse(successBody(id, result), sessionId)

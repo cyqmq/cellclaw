@@ -22,11 +22,7 @@ class AnthropicProvider @Inject constructor() : Provider {
     private var apiKey: String = ""
     private var model: String = DEFAULT_MODEL
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client = SharedProviderHttpClient.instance
 
     private val json = Json {
         ignoreUnknownKeys = true

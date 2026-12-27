@@ -13,18 +13,60 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 自动重启防循环：窗口内最多重启 N 次，避免崩溃-重启死循环。 */
+/** 自动重启时间戳的持久化抽象：崩溃后进程立即死亡，计数器必须跨进程存活。 */
+interface RestartStampStore {
+    fun load(): List<Long>
+    fun save(stamps: List<Long>)
+}
+
+class InMemoryRestartStampStore : RestartStampStore {
+    @Volatile private var stamps: List<Long> = emptyList()
+    override fun load(): List<Long> = stamps
+    override fun save(stamps: List<Long>) {
+        this.stamps = stamps
+    }
+}
+
+/** SharedPreferences 持久化：用 commit() 同步落盘，确保紧接着的进程死亡不会丢时间戳。 */
+class SharedPrefsRestartStampStore(context: Context) : RestartStampStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    override fun load(): List<Long> =
+        prefs.getString(KEY_RESTART_STAMPS, "").orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }
+
+    override fun save(stamps: List<Long>) {
+        prefs.edit().putString(KEY_RESTART_STAMPS, stamps.joinToString(",")).commit()
+    }
+
+    companion object {
+        private const val PREFS = "cellclaw_crash"
+        private const val KEY_RESTART_STAMPS = "restart_stamps"
+    }
+}
+
+/**
+ * 自动重启防循环：窗口内最多重启 N 次，避免崩溃-重启死循环。
+ * 时间戳通过 [store] 持久化（应用内使用 [SharedPrefsRestartStampStore]）：
+ * 崩溃 → 进程死亡 → 新进程 install() 新建 policy 时仍能读到之前的重启记录，
+ * 所以“启动即崩”的确定性 bug 达到上限后不会再自动重启。
+ */
 class CrashRestartPolicy(
     private val windowMs: Long = 120_000L,
-    private val maxRestarts: Int = 3
+    private val maxRestarts: Int = 3,
+    private val store: RestartStampStore = InMemoryRestartStampStore()
 ) {
-    private val stamps = ArrayDeque<Long>()
-
     @Synchronized
     fun allowRestart(now: Long): Boolean {
-        while (stamps.isNotEmpty() && now - stamps.first() > windowMs) stamps.removeFirst()
-        if (stamps.size >= maxRestarts) return false
-        stamps.addLast(now)
+        val recent = ArrayDeque<Long>()
+        store.load()
+            .filter { it <= now && now - it <= windowMs }
+            .sorted()
+            .forEach { recent.addLast(it) }
+        if (recent.size >= maxRestarts) {
+            store.save(recent.toList())
+            return false
+        }
+        recent.addLast(now)
+        store.save(recent.toList())
         return true
     }
 }
@@ -116,7 +158,7 @@ object CrashGuard {
             breadcrumbProvider = { Breadcrumbs.snapshot() },
             customDataProvider = { customData.toMap() },
             autoRestartEnabled = { prefs.getBoolean(KEY_AUTO_RESTART, true) },
-            restartPolicy = CrashRestartPolicy(),
+            restartPolicy = CrashRestartPolicy(store = SharedPrefsRestartStampStore(app)),
             onAutoRestart = { scheduleAutoRestart(app) }
         )
         Thread.setDefaultUncaughtExceptionHandler(CrashUncaughtExceptionHandler(capture, previous))

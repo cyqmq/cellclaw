@@ -384,16 +384,43 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun saveMcpClientServer(name: String, transport: String, url: String, command: String, token: String) {
+    fun saveMcpClientServer(
+        name: String,
+        transport: String,
+        url: String,
+        command: String,
+        token: String,
+        tokenMode: String = "bearer",
+        tokenParam: String = "",
+        headersText: String = ""
+    ) {
         runCatching {
             mcpClientManager.upsertServer(
-                McpServerConfig(name = name, transport = transport, url = url, command = command),
+                McpServerConfig(
+                    name = name,
+                    transport = transport,
+                    url = url,
+                    command = command,
+                    headers = parseHeaderLines(headersText),
+                    tokenMode = tokenMode,
+                    tokenParam = tokenParam
+                ),
                 token = token
             )
         }
         _mcpClientConfigs.value = mcpClientManager.loadConfigs()
         refreshMcpClients()
     }
+
+    /** 每行 "Name: Value" → 请求头映射；忽略空行与不含冒号的行。 */
+    private fun parseHeaderLines(text: String): Map<String, String> =
+        text.lineSequence().mapNotNull { line ->
+            val idx = line.indexOf(':')
+            if (idx <= 0) return@mapNotNull null
+            val key = line.substring(0, idx).trim()
+            if (key.isEmpty() || key.any { it == '\n' || it == '\r' }) null
+            else key to line.substring(idx + 1).trim()
+        }.toMap()
 
     fun removeMcpClientServer(name: String) {
         runCatching { mcpClientManager.removeServer(name) }

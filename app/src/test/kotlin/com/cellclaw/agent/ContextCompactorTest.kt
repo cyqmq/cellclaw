@@ -41,7 +41,9 @@ class ContextCompactorTest {
         assertEquals(6, plan.keptMessages)
         assertEquals(4, plan.coveredMessages)
         assertTrue(plan.compacted)
-        assertEquals(history.subList(4, history.size), plan.messages.drop(1))
+        // 末尾 keepTail(3) 条永远原文保留；额外纳入的旧消息在超预算时允许内容级截短（不改变结构/配对）
+        assertEquals(history.subList(history.size - 3, history.size), plan.messages.takeLast(3))
+        assertTrue(plan.shrunkExtraMessages >= 1)
         assertTrue(plan.messages.first().content.first() is ContentBlock.Text)
         assertTrue((plan.messages.first().content.first() as ContentBlock.Text).text.contains("此前对话压缩摘要"))
         // 尾部第一条必须是普通用户消息，不是工具结果
@@ -161,6 +163,58 @@ class ContextCompactorTest {
         assertTrue(plan.summary.contains("助手结论"))
         assertTrue(plan.summaryChanged)
         assertEquals(8, plan.coveredMessages)
+    }
+
+    @Test
+    fun `safe boundary backtracking rechecks budget and shrinks only extra messages`() {
+        val history = listOf(
+            Message.user("u0"),
+            Message.assistant("a0"),
+            Message.user("u1 任务"),
+            Message(Role.ASSISTANT, listOf(toolUse("c1"))),
+            Message(Role.USER, listOf(toolResult("c1", "r1 " + "y".repeat(3000)))),
+            Message(Role.ASSISTANT, listOf(toolUse("c2"))),
+            Message(Role.USER, listOf(toolResult("c2", "r2 " + "z".repeat(3000)))),
+            Message.assistant("final")
+        )
+        // 预算 1300：切点安全修正到 2 后，尾部 6 条（含两段大工具结果）→ 超出预算
+        val plan = ContextCompactor.plan(history = history, keepTail = 2, contextLength = 5908, maxOutputTokens = 4096)
+        assertEquals(2, plan.cutIndex)
+        assertEquals(6, plan.keptMessages)
+        assertEquals(1300, plan.budgetTokens)
+        assertEquals(1, plan.shrunkExtraMessages)
+        assertFalse(plan.overBudget)
+        assertTrue("estimated=${plan.estimatedTokens} budget=${plan.budgetTokens}", plan.estimatedTokens <= plan.budgetTokens)
+        // 末尾 2 条（受保护）永远原文保留
+        assertEquals(history[7], plan.messages.last())
+        assertEquals(history[6], plan.messages[plan.messages.size - 2])
+        // 额外纳入的旧工具结果被内容级截短，但消息结构/配对不变
+        val extraResult = plan.messages[1 + (4 - 2)].content.single() as ContentBlock.ToolResult
+        val originalResult = history[4].content.single() as ContentBlock.ToolResult
+        assertTrue(extraResult.content.length < originalResult.content.length)
+        assertEquals("c1", extraResult.toolUseId)
+        // 没有把切点移到任何工具结果/assistant 上
+        assertTrue(ContextCompactor.isSafeBoundary(plan.messages, 1))
+    }
+
+    @Test
+    fun `over budget guaranteed tail is flagged but never made unsafe`() {
+        val history = listOf(
+            Message.user("u0"),
+            Message.assistant("a0"),
+            Message.user("u1 " + "x".repeat(5000)),
+            Message.assistant("a1 " + "y".repeat(5000))
+        )
+        val plan = ContextCompactor.plan(history = history, keepTail = 2, contextLength = 10, maxOutputTokens = 4096)
+        assertTrue(plan.compacted)
+        assertEquals(2, plan.cutIndex)
+        assertTrue(plan.overBudget)
+        assertTrue(plan.estimatedTokens > plan.budgetTokens)
+        assertEquals(1024, plan.budgetTokens)
+        // 末尾两条必须原文保留，不因超预算被截断
+        assertEquals(history[2], plan.messages[1])
+        assertEquals(history[3], plan.messages[2])
+        assertEquals(0, plan.shrunkExtraMessages)
     }
 
     @Test

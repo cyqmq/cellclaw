@@ -257,9 +257,10 @@ class AgentLoop @Inject constructor(
                 )
             )
         }
-        Breadcrumbs.add("compact.manual dropped=${plan.newlyCompacted} kept=${plan.keptMessages}")
+        Breadcrumbs.add("compact.manual dropped=${plan.newlyCompacted} kept=${plan.keptMessages} shrunk=${plan.shrunkExtraMessages}")
+        val budgetNote = if (plan.overBudget) "；注意：末尾保留原文本身已超过上下文预算（${plan.estimatedTokens}/${plan.budgetTokens} tokens），未把切点移到工具结果上，建议缩短当前任务或开启上下文更长的模型" else ""
         return "已压缩 ${plan.coveredMessages} 条早期消息（本次新折叠 ${plan.newlyCompacted} 条），保留末尾 ${plan.keptMessages} 条原文。" +
-            "摘要已存入检查点，后续自动压缩会继续复用；原始消息记录未被删除。"
+            "摘要已存入检查点，后续自动压缩会继续复用；原始消息记录未被删除。$budgetNote"
     }
 
     /**
@@ -569,7 +570,12 @@ class AgentLoop @Inject constructor(
                 )
             }
             if (compactionPlan.compacted) {
-                Breadcrumbs.add("compact.auto dropped=${compactionPlan.newlyCompacted} kept=${compactionPlan.keptMessages}")
+                Breadcrumbs.add("compact.auto dropped=${compactionPlan.newlyCompacted} kept=${compactionPlan.keptMessages} shrunk=${compactionPlan.shrunkExtraMessages}")
+            }
+            if (compactionPlan.overBudget) {
+                // 安全边界修正后尾部仍超预算（末尾 KEEP_TAIL 条必须原文保留）：记告警，不把切点移回工具结果
+                Breadcrumbs.add("compact.over_budget tokens=${compactionPlan.estimatedTokens} budget=${compactionPlan.budgetTokens}")
+                Log.w(TAG, "Compaction still over budget: ${compactionPlan.estimatedTokens}/${compactionPlan.budgetTokens}")
             }
             val requestMessages = compactionPlan.messages
             val request = CompletionRequest(

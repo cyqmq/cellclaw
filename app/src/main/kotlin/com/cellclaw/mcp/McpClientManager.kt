@@ -17,10 +17,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** MCP 服务器配置与令牌的存储抽象（AppConfig 存 JSON 配置，SecureKeyStore 存 Bearer 令牌）。 */
+/** MCP 服务器配置与令牌的存储抽象（AppConfig 存 JSON 配置，SecureKeyStore 存令牌）。 */
 interface McpServerStore {
     fun load(): List<McpServerConfig>
     fun save(configs: List<McpServerConfig>)
@@ -58,10 +59,11 @@ class AppConfigMcpServerStore(
 
 /**
  * MCP 客户端管理：
- * - 服务器配置来自 [McpServerStore]（JSON 配置，令牌单独加密保存）
- * - 支持 http（Streamable HTTP）/ sse（旧版 SSE + 重连）/ stdio 三种传输
+ * - 服务器配置来自 [McpServerStore]（JSON 配置，令牌单独加密保存）；支持自定义头与 bearer / basic / header / query 四种令牌方式
+ * - 支持 http（Streamable HTTP）/ sse（旧版 SSE + 重连 + 同源 endpoint）/ stdio 三种传输
  * - 连接成功后拉取 tools/list，以 `mcp__服务__工具` 注册进本地 ToolRegistry；移除/禁用/变更时注销旧工具
- * - 每次建立连接都会经过 PublicCredentialGuard：公网 http + 敏感头在发出任何请求前即失败
+ * - 工具前缀冲突（如 "my server" 与 "my_server"）会被拒绝：新增时校验，连接时再次防护，后到者标记失败且不覆盖先到者工具
+ * - 每次建立连接都会经过 PublicCredentialGuard：公网 http（无论是否携带凭据）在发出任何请求前即失败
  */
 @Singleton
 class McpClientManager private constructor(
@@ -78,7 +80,7 @@ class McpClientManager private constructor(
     internal constructor(
         toolRegistry: ToolRegistry,
         store: McpServerStore,
-        transportFactory: ((McpServerConfig, Map<String, String>) -> McpTransport)?
+        transportFactory: ((McpServerConfig, McpRequestAuth) -> McpTransport)?
     ) : this(toolRegistry, store) {
         this.transportFactory = transportFactory
     }
@@ -91,7 +93,7 @@ class McpClientManager private constructor(
     val statuses: StateFlow<Map<String, McpServerStatus>> = _statuses.asStateFlow()
 
     /** 测试钩子：替换真实网络/进程传输。 */
-    internal var transportFactory: ((McpServerConfig, Map<String, String>) -> McpTransport)? = null
+    internal var transportFactory: ((McpServerConfig, McpRequestAuth) -> McpTransport)? = null
 
     private data class Holder(val client: McpClient, val fingerprint: String)
 
@@ -110,8 +112,20 @@ class McpClientManager private constructor(
             name = name,
             transport = config.transport.trim().lowercase(),
             url = config.url.trim(),
-            command = config.command.trim()
+            command = config.command.trim(),
+            tokenMode = config.tokenMode.trim().lowercase().ifEmpty { "bearer" },
+            tokenParam = config.tokenParam.trim(),
+            headers = config.headers.mapKeys { it.key.trim() }.filterKeys { it.isNotEmpty() }.mapValues { it.value.trim() }
         )
+        require(clean.tokenMode in TOKEN_MODES) { "令牌方式只能是 bearer / basic / header / query" }
+        if (clean.tokenMode == "header" || clean.tokenMode == "query") {
+            require(clean.tokenParam.isNotEmpty()) { "${clean.tokenMode} 模式需要填写令牌参数名" }
+        }
+        val prefix = McpNaming.prefix(name)
+        val conflicts = loadConfigs().filter { it.name != name && McpNaming.prefix(it.name) == prefix }
+        require(conflicts.isEmpty()) {
+            "服务名称与已有服务冲突：工具前缀 ${prefix}__ 相同（已存在「${conflicts.first().name}」），请换一个名称"
+        }
         saveConfigs(loadConfigs().filter { it.name != name } + clean)
         if (token != null) store.saveToken(name, token)
     }
@@ -137,7 +151,23 @@ class McpClientManager private constructor(
                 }
             }
 
+            // 同一工具前缀只能有一个服务拥有：后到的重名归一化服务标记失败，且绝不清掉先到者的工具
+            val prefixOwners = HashMap<String, String>()
             for (config in enabled) {
+                val prefix = McpNaming.prefix(config.name)
+                val owner = prefixOwners[prefix]
+                if (owner != null) {
+                    _statuses.update {
+                        it + (config.name to McpServerStatus(
+                            config.name, config.transport, McpClientState.FAILED, 0,
+                            "工具前缀冲突：与「$owner」共用 ${prefix}__，已跳过", System.currentTimeMillis()
+                        ))
+                    }
+                    Breadcrumbs.add("mcp.client.prefix_conflict ${config.name}")
+                    continue
+                }
+                prefixOwners[prefix] = config.name
+
                 val fp = fingerprint(config)
                 val existing = synchronized(lock) { clients[config.name] }
                 if (existing != null && existing.fingerprint == fp && existing.client.state == McpClientState.READY) continue
@@ -155,7 +185,7 @@ class McpClientManager private constructor(
     suspend fun callTool(serverName: String, remoteName: String, arguments: JsonObject): McpToolCallResult {
         val holder = synchronized(lock) { clients[serverName] }
             ?: throw IllegalStateException("MCP 服务未连接：$serverName")
-        return withContext(Dispatchers.IO) { holder.client.callTool(remoteName, arguments) }
+        return holder.client.callTool(remoteName, arguments)
     }
 
     fun connectedServerNames(): List<String> = synchronized(lock) { clients.keys.toList() }
@@ -166,8 +196,8 @@ class McpClientManager private constructor(
         }
         var client: McpClient? = null
         try {
-            val headers = buildHeaders(config)
-            val transport = transportFactory?.invoke(config, headers) ?: buildTransport(config, headers)
+            val auth = buildAuth(config)
+            val transport = transportFactory?.invoke(config, auth) ?: buildTransport(config, auth)
             val newClient = McpClient(config.name, transport)
             client = newClient
             newClient.connect()
@@ -208,16 +238,42 @@ class McpClientManager private constructor(
         toolRegistry.replaceWithPrefix(McpNaming.prefix(serverName), emptyList())
     }
 
-    private fun buildHeaders(config: McpServerConfig): Map<String, String> {
+    /** 组装请求凭据：自定义头 + bearer / basic / header / query 令牌。 */
+    internal fun buildAuth(config: McpServerConfig): McpRequestAuth {
+        val headers = LinkedHashMap<String, String>()
+        config.headers.forEach { (rawKey, rawValue) ->
+            val key = rawKey.trim()
+            if (key.isNotEmpty() && key.none { it == '\n' || it == '\r' } && rawValue.none { it == '\n' || it == '\r' }) {
+                headers[key] = rawValue.trim()
+            }
+        }
         val token = store.token(config.name)?.trim().orEmpty()
-        return if (token.isEmpty()) emptyMap() else mapOf("Authorization" to "Bearer $token")
+        if (token.isEmpty()) return McpRequestAuth(headers)
+        val mode = config.tokenMode.trim().lowercase().ifEmpty { "bearer" }
+        val param = config.tokenParam.trim()
+        return when (mode) {
+            "query" -> McpRequestAuth(headers, mapOf(param.ifEmpty { "token" } to token))
+            "header" -> {
+                headers[param.ifEmpty { "X-Api-Key" }] = token
+                McpRequestAuth(headers)
+            }
+            "basic" -> {
+                headers["Authorization"] = "Basic " + Base64.getEncoder()
+                    .encodeToString("cellclaw:$token".toByteArray(Charsets.UTF_8))
+                McpRequestAuth(headers)
+            }
+            else -> {
+                headers["Authorization"] = "Bearer $token"
+                McpRequestAuth(headers)
+            }
+        }
     }
 
-    private fun buildTransport(config: McpServerConfig, headers: Map<String, String>): McpTransport =
+    private fun buildTransport(config: McpServerConfig, auth: McpRequestAuth): McpTransport =
         when (config.transport.lowercase()) {
             "http", "streamable", "streamable-http", "streamablehttp" ->
-                StreamableHttpTransport(parseMcpUrl(config.url), headers)
-            "sse" -> SseMcpTransport(parseMcpUrl(config.url), headers)
+                StreamableHttpTransport(parseMcpUrl(config.url), auth.headers, queryParams = auth.queryParams)
+            "sse" -> SseMcpTransport(parseMcpUrl(config.url), auth.headers, queryParams = auth.queryParams)
             "stdio" -> StdioMcpTransport(McpCommandParser.parse(config.command))
             else -> throw IllegalArgumentException("不支持的 MCP 传输：${config.transport}（可用 http / sse / stdio）")
         }
@@ -227,7 +283,8 @@ class McpClientManager private constructor(
 
     private fun fingerprint(config: McpServerConfig): String {
         val tokenHash = store.token(config.name)?.hashCode() ?: 0
-        return "${config.transport}|${config.url}|${config.command}|${config.enabled}|$tokenHash"
+        val headerHash = config.headers.hashCode()
+        return "${config.transport}|${config.url}|${config.command}|${config.enabled}|${config.tokenMode}|${config.tokenParam}|$headerHash|$tokenHash"
     }
 
     private fun publishStatuses(configs: List<McpServerConfig>) {
@@ -245,6 +302,6 @@ class McpClientManager private constructor(
     }
 
     companion object {
-        private const val TAG = "McpClientManager"
+        private val TOKEN_MODES = setOf("bearer", "basic", "header", "query")
     }
 }

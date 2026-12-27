@@ -39,10 +39,7 @@ class GeminiProvider @Inject constructor() : Provider {
         "gemini-2.5-pro"
     )
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val client = SharedProviderHttpClient.instance
 
     private val json = Json {
         ignoreUnknownKeys = true

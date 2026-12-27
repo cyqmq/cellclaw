@@ -129,12 +129,20 @@ class CapabilityGateTest {
     }
 
     @Test
-    fun `tier names and snapshot helper behave predictably`() {
-        assertEquals(CapabilityTier.ACCESSIBILITY, CapabilityTier.fromName(null))
+    fun `tier names fall back to lowest tier on invalid input`() {
+        assertEquals(CapabilityTier.STANDARD, CapabilityTier.fromName(null))
+        assertEquals(CapabilityTier.STANDARD, CapabilityTier.fromName("ACCESSIBILITY_typo"))
+        assertEquals(CapabilityTier.STANDARD, CapabilityTier.fromName("unknown"))
+        assertEquals(CapabilityTier.ACCESSIBILITY, CapabilityTier.fromName("accessibility"))
         assertEquals(CapabilityTier.SHIZUKU, CapabilityTier.fromName("shizuku"))
         assertEquals(CapabilityTier.ROOT, CapabilityTier.fromName("ROOT"))
-        assertEquals(CapabilityTier.ACCESSIBILITY, CapabilityTier.fromName("unknown"))
         val snap = snapshot(CapabilityTier.SHIZUKU, CapabilityTier.ACCESSIBILITY, CapabilityTier.ROOT)
         assertEquals(CapabilityTier.ACCESSIBILITY, snap.highestUsableTier())
+        // 默认快照（无任何权限）：标准档工具仍可用，屏幕操作报固定档未就绪，绝不静默提权
+        val locked = CapabilityTier.fromName(null)
+        assertEquals(CapabilityTier.STANDARD, locked)
+        val screen = CapabilityGate.decide(CapabilitySnapshot(locked, setOf(CapabilityTier.STANDARD, CapabilityTier.ACCESSIBILITY)), ToolCapability.SCREEN_OPERATION)
+        assertFalse(screen.allowed)
+        assertEquals(CapabilityBlockReason.TIER_LOCKED, screen.blockedReason)
     }
 }

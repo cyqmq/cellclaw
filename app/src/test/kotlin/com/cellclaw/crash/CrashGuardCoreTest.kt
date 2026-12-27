@@ -185,6 +185,23 @@ class CrashGuardCoreTest {
     }
 
     @Test
+    fun `restart loop guard survives process death via persistent stamp store`() {
+        val store = InMemoryRestartStampStore()
+        var now = 50_000_000L
+        // 每次崩溃后进程死亡：新进程 install() 都会新建 policy，但共享同一个持久化 store
+        val allowed = (1..5).map {
+            now += 2_000L
+            CrashRestartPolicy(windowMs = 120_000L, maxRestarts = 3, store = store).allowRestart(now)
+        }
+        assertEquals(listOf(true, true, true, false, false), allowed)
+        assertEquals(3, store.load().size)
+
+        // 窗口过期后恢复允许
+        now += 200_000L
+        assertTrue(CrashRestartPolicy(windowMs = 120_000L, maxRestarts = 3, store = store).allowRestart(now))
+    }
+
+    @Test
     fun `auto restart respects switch and crash loop guard`() {
         val dir = tempDir()
         var now = 10_000L

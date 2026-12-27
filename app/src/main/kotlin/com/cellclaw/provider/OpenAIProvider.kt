@@ -13,10 +13,7 @@ class OpenAIProvider @Inject constructor() : Provider {
     private var model: String = DEFAULT_MODEL
     private var baseUrl: String = DEFAULT_BASE_URL
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val client = SharedProviderHttpClient.instance
 
     fun configure(apiKey: String, model: String = DEFAULT_MODEL, baseUrl: String = DEFAULT_BASE_URL) {
         this.apiKey = apiKey

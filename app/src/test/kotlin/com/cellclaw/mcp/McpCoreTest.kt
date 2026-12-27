@@ -72,25 +72,44 @@ class McpCoreTest {
     }
 
     @Test
-    fun `public http with sensitive headers is refused while private http and https pass`() {
+    fun `public http is always refused while private http and https pass`() {
         val auth = listOf("Authorization", "Content-Type")
         listOf("http://api.example.com/mcp", "http://8.8.8.8/mcp").forEach { url ->
             val e = runCatching { PublicCredentialGuard.guardExchange(url.toHttpUrl(), auth) }.exceptionOrNull()
             assertTrue("expected refusal for $url", e is EndpointSecurityException)
             assertTrue(e!!.message!!.contains("cleartext HTTP"))
         }
-        listOf("X-Api-Key", "Cookie", "x-custom-token", "Private-Token").forEach { header ->
+        listOf("X-Api-Key", "Cookie", "x-custom-token", "Private-Token", "Mcp-Session-Id").forEach { header ->
             val e = runCatching { PublicCredentialGuard.guardExchange("http://api.example.com/mcp".toHttpUrl(), listOf(header)) }.exceptionOrNull()
             assertTrue("expected refusal for $header", e is EndpointSecurityException)
         }
-        // https 公网允许敏感头
+        // S3：公网 http 即使不带任何敏感头也必须拒绝（明文传输工具参数/结果同样不可接受）
+        val plain = runCatching { PublicCredentialGuard.guardExchange("http://api.example.com/mcp".toHttpUrl(), listOf("Accept", "Content-Type")) }.exceptionOrNull()
+        assertTrue("expected refusal for credential-less public http", plain is EndpointSecurityException)
+        assertTrue(plain!!.message!!.contains("Refusing cleartext HTTP to public host"))
+        // https 公网允许任何头
         PublicCredentialGuard.guardExchange("https://api.example.com/mcp".toHttpUrl(), auth)
-        // 公网 http 但无敏感头允许
-        PublicCredentialGuard.guardExchange("http://api.example.com/mcp".toHttpUrl(), listOf("Accept", "Content-Type"))
         // 本机 / 私网 http 允许（本机 MCP 服务使用 Bearer 令牌）
         PublicCredentialGuard.guardExchange("http://127.0.0.1:8765/mcp".toHttpUrl(), auth)
         PublicCredentialGuard.guardExchange("http://2130706433:8765/mcp".toHttpUrl(), auth)
         PublicCredentialGuard.guardExchange("http://10.0.0.8/mcp".toHttpUrl(), auth)
+    }
+
+    @Test
+    fun `session id is treated as a sensitive header and same origin helper compares scheme host port`() {
+        assertTrue(PublicCredentialGuard.isSensitiveHeader("Mcp-Session-Id"))
+        assertTrue(PublicCredentialGuard.isSensitiveHeader("mcp-session-id"))
+        val from = "https://api.example.com/a".toHttpUrl()
+        val otherHost = "https://other.example.com/a".toHttpUrl()
+        val stripped = McpHttpSupport.nextHopHeaders(from, otherHost, mapOf("Mcp-Session-Id" to "sess-1", "X-Trace" to "t"))
+        assertFalse(stripped.containsKey("Mcp-Session-Id"))
+        assertEquals("t", stripped["X-Trace"])
+
+        assertTrue(McpHttpSupport.isSameOrigin("https://api.example.com/a".toHttpUrl(), "https://api.example.com:443/b".toHttpUrl()))
+        assertFalse(McpHttpSupport.isSameOrigin("https://api.example.com/a".toHttpUrl(), "http://api.example.com/a".toHttpUrl()))
+        assertFalse(McpHttpSupport.isSameOrigin("https://api.example.com/a".toHttpUrl(), "https://api.example.com:8443/a".toHttpUrl()))
+        assertFalse(McpHttpSupport.isSameOrigin("https://api.example.com/a".toHttpUrl(), "https://other.example.com/a".toHttpUrl()))
+        assertFalse(McpHttpSupport.isSameOrigin("http://127.0.0.1:1/a".toHttpUrl(), "http://localhost:1/a".toHttpUrl()))
     }
 
     @Test
@@ -108,8 +127,11 @@ class McpCoreTest {
         val stripped = McpHttpSupport.nextHopHeaders(from, crossHost, headers)
         assertFalse(stripped.containsKey("Authorization"))
         assertEquals("application/json", stripped["Content-Type"])
-        // 跨主机 + 公网 http：敏感头已剥离 → 守卫放行非敏感交换
-        PublicCredentialGuard.guardExchange("http://other.example.com/b".toHttpUrl(), stripped.keys)
+        // 跨主机 + 公网 http：即使没有敏感头，公网明文也一律拒绝
+        val crossCleartext = runCatching { PublicCredentialGuard.guardExchange("http://other.example.com/b".toHttpUrl(), stripped.keys) }.exceptionOrNull()
+        assertTrue(crossCleartext is EndpointSecurityException)
+        // 跨主机 + https：非敏感头保留，敏感头已剥离
+        PublicCredentialGuard.guardExchange(crossHost, stripped.keys)
     }
 
     @Test

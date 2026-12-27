@@ -342,8 +342,27 @@ class SubAgentManager private constructor(
 class AndroidSubAgentResultNotifier @Inject constructor(
     @ApplicationContext private val context: android.content.Context
 ) : SubAgentResultNotifier {
+    private val idLock = Any()
+    private val notificationIds = HashMap<String, Int>()
+    private var nextNotificationId = NOTIFICATION_ID_BASE
+
+    /** 每个 agent_id 分配稳定且互不相同的通知 id（避免 hashCode 碰撞互相覆盖）。 */
+    private fun notificationIdFor(agentId: String): Int = synchronized(idLock) {
+        notificationIds[agentId]?.let { return it }
+        if (notificationIds.size >= MAX_TRACKED_IDS) {
+            // 清理最早的一半，防止长期运行无限增长（已被清理的旧通知 id 不再复用直到回绕）
+            notificationIds.keys.take(MAX_TRACKED_IDS / 2).forEach { notificationIds.remove(it) }
+        }
+        nextNotificationId++
+        if (nextNotificationId > NOTIFICATION_ID_END) nextNotificationId = NOTIFICATION_ID_BASE + 1
+        val id = nextNotificationId
+        notificationIds[agentId] = id
+        id
+    }
+
     override fun onFinished(info: SubAgentInfo) {
         runCatching {
+            val notifId = notificationIdFor(info.id)
             val failed = info.status != SubAgentStatus.COMPLETED
             val title = if (failed) {
                 "子代理${statusLabel(info.status)} · ${info.templateName}"
@@ -361,7 +380,7 @@ class AndroidSubAgentResultNotifier @Inject constructor(
             launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
             val pending = android.app.PendingIntent.getActivity(
                 context,
-                5_800_000 + info.id.hashCode(),
+                notifId,
                 launch,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
             )
@@ -374,8 +393,14 @@ class AndroidSubAgentResultNotifier @Inject constructor(
                 .setContentIntent(pending)
                 .build()
             val manager = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            manager.notify(5_800_000 + (info.id.hashCode() and 0x0FFFFFFF), notification)
+            manager.notify(notifId, notification)
         }
+    }
+
+    private companion object {
+        const val NOTIFICATION_ID_BASE = 5_810_000
+        const val NOTIFICATION_ID_END = 5_899_999
+        const val MAX_TRACKED_IDS = 200
     }
 
     private fun statusLabel(status: SubAgentStatus): String = when (status) {

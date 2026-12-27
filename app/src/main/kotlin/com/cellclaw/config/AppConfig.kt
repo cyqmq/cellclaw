@@ -245,9 +245,9 @@ class AppConfig @Inject constructor(
         get() = prefs.getString("mcp_access_token", "") ?: ""
         set(value) = prefs.edit().putString("mcp_access_token", value).apply()
 
-    /** 能力档位锁：STANDARD / ACCESSIBILITY / SHIZUKU / ROOT；显式锁定最高档，绝不静默提权 */
+    /** 能力档位锁：STANDARD / ACCESSIBILITY / SHIZUKU / ROOT；默认最低档 STANDARD，需显式提升，绝不静默提权 */
     var capabilityTierLock: String
-        get() = prefs.getString("capability_tier_lock", "ACCESSIBILITY") ?: "ACCESSIBILITY"
+        get() = prefs.getString("capability_tier_lock", "STANDARD") ?: "STANDARD"
         set(value) = prefs.edit().putString("capability_tier_lock", value).apply()
 
     /** MCP 客户端配置（JSON 数组，不含明文令牌；令牌存 SecureKeyStore） */

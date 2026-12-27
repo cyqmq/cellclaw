@@ -18,7 +18,7 @@ object PublicCredentialGuard {
         "authorization", "proxy-authorization", "cookie", "set-cookie",
         "x-api-key", "api-key", "apikey", "x-auth-token", "x-access-token",
         "x-goog-api-key", "private-token", "x-token", "x-secret-key", "x-api-token",
-        "x-session-token", "x-csrf-token", "x-xsrf-token"
+        "x-session-token", "x-csrf-token", "x-xsrf-token", "mcp-session-id"
     )
 
     fun isSensitiveHeader(name: String): Boolean {
@@ -100,15 +100,25 @@ object PublicCredentialGuard {
         return explicitExceptionHosts.any { normalizeHost(it) == h }
     }
 
-    /** 每次 HTTP 交换（含重定向的每一跳）都必须调用的守卫。 */
+    /**
+     * 每次 HTTP 交换（含重定向的每一跳）都必须调用的守卫：
+     * - 私网/本机（只按字面量判断，不做 DNS 解析）或 https 放行
+     * - 公网 + http：无论是否携带敏感头一律拒绝（明文传输工具参数/结果同样不可接受）；
+     *   有敏感头时错误信息明确点出该头，且绝不回显头的值
+     * - headerNames 需包含本次实际发送的全部头（含 Mcp-Session-Id 等会话头）
+     */
     fun guardExchange(url: HttpUrl, headerNames: Collection<String>) {
         if (url.scheme != "http") return
-        val sensitive = headerNames.firstOrNull { isSensitiveHeader(it) } ?: return
-        if (!isPrivateOrLocalHost(url.host)) {
+        if (isPrivateOrLocalHost(url.host)) return
+        val sensitive = headerNames.firstOrNull { isSensitiveHeader(it) }
+        if (sensitive != null) {
             throw EndpointSecurityException(
                 "Refusing to send sensitive header '$sensitive' over cleartext HTTP to public host '${url.host}'"
             )
         }
+        throw EndpointSecurityException(
+            "Refusing cleartext HTTP to public host '${url.host}'; use HTTPS or a loopback/private address"
+        )
     }
 
     private fun isPrivateV4(ip: Long): Boolean {

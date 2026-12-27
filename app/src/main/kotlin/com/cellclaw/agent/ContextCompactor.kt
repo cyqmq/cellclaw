@@ -27,7 +27,13 @@ data class CompactionPlan(
     val cutIndex: Int,
     val historySize: Int,
     val compacted: Boolean,
-    val summaryChanged: Boolean
+    val summaryChanged: Boolean,
+    /** 安全边界修正后，摘要 + 保留尾部仍超过预算（末尾 keepTail 条必须原文保留时无法再压） */
+    val overBudget: Boolean = false,
+    val estimatedTokens: Int = 0,
+    val budgetTokens: Int = 0,
+    /** 为避免超预算而被内容级截短的“额外纳入”旧消息数量（末尾 keepTail 条永不截短） */
+    val shrunkExtraMessages: Int = 0
 )
 
 /**
@@ -40,6 +46,8 @@ data class CompactionPlan(
 object ContextCompactor {
     const val KEEP_TAIL = 6
     const val MAX_SUMMARY_CHARS = 1600
+    /** 超预算时，“额外纳入”的旧消息（不在末尾 keepTail 条内）内容最多保留的字符数 */
+    const val EXTRA_MESSAGE_MAX_CHARS = 320
     private const val SAFETY_TOKENS = 512
     private const val MIN_BUDGET_TOKENS = 1024
 
@@ -85,7 +93,7 @@ object ContextCompactor {
         // 切点安全：只能向前回退到普通用户文本消息边界
         while (cut > 0 && !isSafeBoundary(history, cut)) cut--
 
-        if (cut <= 0) {
+        if (cut <= 0 || !isSafeBoundary(history, cut)) {
             return CompactionPlan(
                 messages = history,
                 summary = previousSummary,
@@ -99,6 +107,9 @@ object ContextCompactor {
             )
         }
 
+        // 安全边界修正会把切点前移、纳入整段工具轨迹（可能远超 minTail）。必须用“新摘要 + 实际保留尾部”重新核算预算：
+        // 超预算时只对“额外纳入”的旧消息（不在末尾 minTail 条内）做内容级截短，绝不把切点移回 tool 结果；
+        // 若末尾 minTail 条原文本身就超预算，则保留原文并标记 overBudget 供调用方告警。
         val from = coveredBefore.coerceAtMost(cut)
         val newly = history.subList(from, cut)
         val newSummary = if (newly.isEmpty() && previousSummary.isNotBlank()) {
@@ -106,20 +117,72 @@ object ContextCompactor {
         } else {
             buildSummary(previousSummary, newly, cut)
         }
+        val totalSummaryTokens = ContextBudget.estimateTokens(wrapSummary(newSummary))
+        val protectedFrom = history.size - minTail
+        var keptTail: List<Message> = history.subList(cut, history.size)
+        var shrunkExtras = 0
+        var tailTokensFinal = keptTail.sumOf { ContextBudget.estimateMessageTokens(it) }
+        if (totalSummaryTokens + tailTokensFinal > budget && cut < protectedFrom) {
+            val rebuilt = ArrayList<Message>(keptTail.size)
+            for (idx in cut until history.size) {
+                val msg = history[idx]
+                if (idx < protectedFrom) {
+                    val shrunk = shrinkMessageContent(msg, EXTRA_MESSAGE_MAX_CHARS)
+                    if (shrunk != msg) shrunkExtras++
+                    rebuilt.add(shrunk)
+                } else {
+                    rebuilt.add(msg)
+                }
+            }
+            keptTail = rebuilt
+            tailTokensFinal = rebuilt.sumOf { ContextBudget.estimateMessageTokens(it) }
+        }
+        val overBudget = totalSummaryTokens + tailTokensFinal > budget
+
         val summaryMessage = Message(Role.USER, listOf(ContentBlock.Text(wrapSummary(newSummary))))
-        val messages = listOf(summaryMessage) + history.subList(cut, history.size)
+        val messages = listOf(summaryMessage) + keptTail
         val summaryChanged = newSummary != previousSummary || cut != previousCoveredSaved
         return CompactionPlan(
             messages = messages,
             summary = newSummary,
             coveredMessages = cut,
-            keptMessages = history.size - cut,
+            keptMessages = keptTail.size,
             newlyCompacted = cut - from,
             cutIndex = cut,
             historySize = history.size,
             compacted = true,
-            summaryChanged = summaryChanged
+            summaryChanged = summaryChanged,
+            overBudget = overBudget,
+            estimatedTokens = totalSummaryTokens + tailTokensFinal,
+            budgetTokens = budget,
+            shrunkExtraMessages = shrunkExtras
         )
+    }
+
+    private fun shrinkMessageContent(message: Message, maxChars: Int): Message {
+        var changed = false
+        val blocks = message.content.map { block ->
+            when (block) {
+                is ContentBlock.ToolResult -> {
+                    if (block.content.length > maxChars) {
+                        changed = true
+                        block.copy(content = ContextBudget.truncateToolResult(block.content, maxChars))
+                    } else {
+                        block
+                    }
+                }
+                is ContentBlock.Text -> {
+                    if (block.text.length > maxChars) {
+                        changed = true
+                        block.copy(text = block.text.take(maxChars) + "…[压缩规划已截短]")
+                    } else {
+                        block
+                    }
+                }
+                else -> block
+            }
+        }
+        return if (changed) message.copy(content = blocks) else message
     }
 
     /** 普通用户文本消息（非工具结果）才是安全切点。 */

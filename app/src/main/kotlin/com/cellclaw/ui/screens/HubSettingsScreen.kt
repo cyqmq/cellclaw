@@ -120,6 +120,9 @@ fun HubSettingsScreen(
     var mcpUrlInput by rememberSaveable { mutableStateOf("") }
     var mcpCommandInput by rememberSaveable { mutableStateOf("") }
     var mcpTokenInput by rememberSaveable { mutableStateOf("") }
+    var mcpTokenModeInput by rememberSaveable { mutableStateOf("bearer") }
+    var mcpTokenParamInput by rememberSaveable { mutableStateOf("") }
+    var mcpHeadersInput by rememberSaveable { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -884,11 +887,23 @@ fun HubSettingsScreen(
             confirmLabel = "保存并连接",
             onConfirm = {
                 if (mcpNameInput.isNotBlank()) {
-                    viewModel.saveMcpClientServer(mcpNameInput, mcpTransportInput, mcpUrlInput, mcpCommandInput, mcpTokenInput)
+                    viewModel.saveMcpClientServer(
+                        name = mcpNameInput,
+                        transport = mcpTransportInput,
+                        url = mcpUrlInput,
+                        command = mcpCommandInput,
+                        token = mcpTokenInput,
+                        tokenMode = mcpTokenModeInput,
+                        tokenParam = mcpTokenParamInput,
+                        headersText = mcpHeadersInput
+                    )
                     mcpNameInput = ""
                     mcpUrlInput = ""
                     mcpCommandInput = ""
                     mcpTokenInput = ""
+                    mcpTokenParamInput = ""
+                    mcpHeadersInput = ""
+                    mcpTokenModeInput = "bearer"
                 }
             },
             dismissLabel = "关闭",
@@ -940,14 +955,42 @@ fun HubSettingsScreen(
                             label = { Text(if (mcpTransportInput == "sse") "SSE 地址（…/sse）" else "MCP 地址（https://… 或本机 http://…）") }
                         )
                     }
-                    OutlinedTextField(
-                        value = mcpTokenInput,
-                        onValueChange = { mcpTokenInput = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("Bearer 令牌（可空；仅保存在 Keystore）") },
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
-                    )
+                    if (mcpTransportInput != "stdio") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (mode in listOf("bearer", "basic", "header", "query")) {
+                                ClawPill(
+                                    text = mode,
+                                    selected = mcpTokenModeInput == mode,
+                                    onClick = { mcpTokenModeInput = mode },
+                                    modifier = Modifier.weight(1f),
+                                    fillWidth = true
+                                )
+                            }
+                        }
+                        if (mcpTokenModeInput == "header" || mcpTokenModeInput == "query") {
+                            OutlinedTextField(
+                                value = mcpTokenParamInput,
+                                onValueChange = { mcpTokenParamInput = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                label = { Text(if (mcpTokenModeInput == "query") "令牌查询参数名（如 token）" else "令牌请求头名（如 X-Api-Key）") }
+                            )
+                        }
+                        OutlinedTextField(
+                            value = mcpHeadersInput,
+                            onValueChange = { mcpHeadersInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("自定义请求头（每行 Name: Value，可空）") }
+                        )
+                        OutlinedTextField(
+                            value = mcpTokenInput,
+                            onValueChange = { mcpTokenInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("令牌（${mcpTokenModeInput}；可空，仅保存在 Keystore）") },
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        )
+                    }
                     if (mcpClientConfigs.isNotEmpty()) {
                         Text(
                             "已配置服务（保存并连接后会重新连接）",

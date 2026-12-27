@@ -1,7 +1,10 @@
 package com.cellclaw.mcp
 
 import com.cellclaw.crash.Breadcrumbs
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -16,10 +19,10 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * MCP 客户端（JSON-RPC 2.0）：
- * - connect：initialize 握手 + notifications/initialized；对可重试的 IO 失败按次数重试（安全异常不重试）
+ * MCP 客户端（JSON-RPC 2.0，全 suspend）：
+ * - connect：initialize 握手 + notifications/initialized；可重试 IO 失败按次数退避，安全策略拒绝不重试
  * - tools/list、tools/call；服务器返回 404（会话失效）时自动重新握手并重试一次
- * - SSE 传输重连后由 onReconnected 触发后台重新握手
+ * - SSE 传输重连后由 onReconnected 在后台线程重新握手
  */
 class McpClient(
     val serverName: String,
@@ -28,7 +31,7 @@ class McpClient(
     private val retryBaseMs: Long = 400L,
     private val requestTimeoutMs: Long = McpTransport.DEFAULT_TIMEOUT_MS
 ) : Closeable {
-    private val lock = Any()
+    private val handshakeMutex = Mutex()
     private val idGen = AtomicLong(1)
 
     @Volatile var state: McpClientState = McpClientState.DISCONNECTED
@@ -42,41 +45,46 @@ class McpClient(
 
     init {
         transport.onReconnected = {
-            // 传输层读线程不能阻塞：后台线程重新握手
+            // 传输层读线程不能阻塞：后台线程重新握手（runBlocking 仅运行在这个专用线程上）
             Thread({
-                synchronized(lock) {
-                    runCatching {
-                        handshake()
-                        state = McpClientState.READY
-                        lastError = null
-                        reconnectCount++
-                    }.onFailure {
-                        state = McpClientState.RECONNECTING
-                        lastError = it.message
+                runBlocking {
+                    handshakeMutex.withLock {
+                        runCatching {
+                            handshake()
+                            state = McpClientState.READY
+                            lastError = null
+                            reconnectCount++
+                        }.onFailure {
+                            state = McpClientState.RECONNECTING
+                            lastError = it.message
+                        }
                     }
                 }
             }, "mcp-reinit-${serverName.take(16)}").apply { isDaemon = true }.start()
         }
     }
 
-    fun connect() {
+    suspend fun connect() {
         state = McpClientState.CONNECTING
         var last: Throwable? = null
         val attempts = connectAttempts.coerceAtLeast(1)
         for (attempt in 1..attempts) {
             try {
                 transport.start()
-                synchronized(lock) { handshake() }
+                handshakeMutex.withLock { handshake() }
                 state = McpClientState.READY
                 lastError = null
                 return
             } catch (e: EndpointSecurityException) {
                 last = e
                 break // 安全策略拒绝不重试
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                state = McpClientState.DISCONNECTED
+                throw e
             } catch (e: Exception) {
                 last = e
                 if (attempt < attempts && retryBaseMs > 0) {
-                    runCatching { Thread.sleep(retryBaseMs * attempt) }
+                    delay(retryBaseMs * attempt)
                 }
             }
         }
@@ -85,7 +93,7 @@ class McpClient(
         throw last ?: IOException("MCP connect failed")
     }
 
-    fun listTools(): List<McpToolDef> = withSessionRetry {
+    suspend fun listTools(): List<McpToolDef> = withSessionRetry {
         val result = request("tools/list", buildJsonObject {})
         (result["tools"] as? JsonArray)?.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
@@ -99,7 +107,7 @@ class McpClient(
         }.orEmpty()
     }
 
-    fun callTool(name: String, arguments: JsonObject): McpToolCallResult = withSessionRetry {
+    suspend fun callTool(name: String, arguments: JsonObject): McpToolCallResult = withSessionRetry {
         val result = request(
             "tools/call",
             buildJsonObject {
@@ -119,7 +127,7 @@ class McpClient(
         runCatching { transport.close() }
     }
 
-    private fun handshake() {
+    private suspend fun handshake() {
         val result = request(
             "initialize",
             buildJsonObject {
@@ -127,7 +135,7 @@ class McpClient(
                 putJsonObject("capabilities") {}
                 putJsonObject("clientInfo") {
                     put("name", "cellclaw")
-                    put("version", "0.13.0")
+                    put("version", "0.14.0")
                 }
             }
         )
@@ -139,7 +147,7 @@ class McpClient(
         transport.sendNotification(initialized)
     }
 
-    private fun request(method: String, params: JsonObject?): JsonObject {
+    private suspend fun request(method: String, params: JsonObject?): JsonObject {
         val id = idGen.getAndIncrement()
         val message = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -156,11 +164,11 @@ class McpClient(
         return response["result"] as? JsonObject ?: JsonObject(emptyMap())
     }
 
-    private fun <T> withSessionRetry(block: () -> T): T {
+    private suspend fun <T> withSessionRetry(block: suspend () -> T): T {
         return try {
             block()
         } catch (e: McpSessionExpiredException) {
-            synchronized(lock) {
+            handshakeMutex.withLock {
                 handshake()
                 state = McpClientState.READY
                 lastError = null

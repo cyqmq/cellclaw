@@ -24,11 +24,11 @@
 - 🔁 **反馈回路与双通道** —— 替换通知自带「下次安静 / 应该提醒」按钮，反馈只形成带时间衰减的概率倾向（仅将聚合计数落盘，不含任何通知内容），不固化成按应用静音的硬规则；有声「已核验提醒」与静音「已静默通知汇总（建议复核 recap）」分通道，全部决策可审计（内存中，不落盘）
 - 💾 **零落盘内存环** —— 通知仅驻留内存：最多 500 条 / 1 小时 / 按 id 去重，绝不写入磁盘；digest 只给顶 5（上限 10）条 + “…and N more” + 唯一应用计数；触发类应用按 30 秒批量交付（pending 上限 200，失败 5s×n 退避重试，跳过 group summary）
 - 🔐 **只写保险库** —— `vault.manage` 可把密码/密钥加密保存、列出条目、删除或校验候选值，但永不回读明文，从接口层杜绝把密码交给模型或写进聊天记录
-- 🧵 **崩溃面包屑与 crash-guard** —— 环形缓冲最近 100 条 / 每条 ≤200 字的操作轨迹；自定义 UncaughtExceptionHandler 链到上一处理器（Crashlytics 等继续工作），把「线程 + 堆栈 + 面包屑 + customData」经 `sanitizeSensitiveInfo` 脱敏（API Key / 手机号 / 凭据）后原子写入本机，最多 20 份；下次启动 `pendingReport()` / `clearReport()` 读取与清除，发后台崩溃通知，并通过 AlarmManager 自动重启（2 分钟内最多 3 次，防崩溃循环）
-- 🪜 **能力档位门** —— 标准 → 无障碍 → Shizuku → Root 四档叠加，显式锁定最高档且绝不静默提权；工具声明所需能力（`app.automate` / `screen.read` / `screen.capture` / `messaging.read` / `messaging.reply` / `email.send` 需要屏幕操作，无障碍 / Shizuku / Root 任一就绪即可）；被拦截时区分 `tier_locked`（固定档未就绪，提示显式提升档位）与 `missing_permission`（缺权限/服务，避免重复授权）
+- 🧵 **崩溃面包屑与 crash-guard** —— 环形缓冲最近 100 条 / 每条 ≤200 字的操作轨迹；自定义 UncaughtExceptionHandler 链到上一处理器（Crashlytics 等继续工作），把「线程 + 堆栈 + 面包屑 + customData」经 `sanitizeSensitiveInfo` 脱敏（API Key / 手机号 / 凭据）后原子写入本机，最多 20 份；下次启动 `pendingReport()` / `clearReport()` 读取与清除，发后台崩溃通知，并通过 AlarmManager 自动重启（重启时间戳持久化到 SharedPreferences，跨进程生效：2 分钟内最多 3 次，防“启动即崩”死循环）
+- 🪜 **能力档位门** —— 标准 → 无障碍 → Shizuku → Root 四档叠加，默认锁定最低档「标准」，需在设置中显式提升，且绝不静默提权（缺失/非法配置回退标准档）；工具声明所需能力（`app.automate` / `screen.read` / `screen.capture` / `messaging.read` / `messaging.reply` / `email.send` 需要屏幕操作，无障碍 / Shizuku / Root 任一就绪即可，但仍受锁定档上限约束）；被拦截时区分 `tier_locked`（固定档未就绪，提示显式提升档位）与 `missing_permission`（缺权限/服务，避免重复授权）
 - 🧑‍🤝‍🧑 **子智能体** —— `spawn_agent` 按固定模板（助手 / 模型 / 工具白名单 / 审批策略 / 最大轮次 / 超时）在后台启动子代理并立即返回，主对话可继续；`wait_agent` / `list_agents` / `cancel_agent` 取回结果、查看进度或取消，完成后发通知；工具结果脱敏、截断并作为不可信 DATA 栅栏；SAFE_ONLY 策略只放行全局审批为自动的白名单工具
-- 🔗 **MCP 客户端与端点安全** —— 支持 Streamable HTTP、旧版 SSE（指数退避重连 + 重连后自动重新握手）与 stdio 子进程三种传输，工具以 `mcp__服务__工具` 注册进助手（默认需审批，移除/禁用即注销）；`PublicCredentialGuard` 纯词法判定、不做 DNS 解析：形似私网 IPv4（`127.1`、`2130706433`、`0x7f000001`、`0177.0.0.1` 等）永不获得 TLS 例外，公网 + http + 敏感头在每一跳（含重定向）直接拒绝，跨主机重定向剥离敏感头
-- 🗜️ **压缩规划** —— 运行内与手动「压缩历史上下文」共用同一套 `ContextCompactor`：末尾至少 6 条消息永远保留原文，切点只能落在普通用户轮边界（绝不切在工具结果上、不拆散 tool_use / tool_result 配对），复用并续写已存检查点摘要，按历史总条数对齐重新加载后的覆盖范围
+- 🔗 **MCP 客户端与端点安全** —— 支持 Streamable HTTP、旧版 SSE（指数退避重连 + 重连后自动重新握手，**endpoint 必须与 baseUrl 同源**，跨源直接拒绝）与 stdio 子进程三种传输；支持自定义请求头与 bearer / basic / header / query-token 四种令牌方式；工具以 `mcp__服务__工具` 注册进助手（默认需审批，移除/禁用即注销，服务名前缀冲突会被拒绝且不覆盖先到者）；`PublicCredentialGuard` 纯词法判定、不做 DNS 解析：**公网 http 一律拒绝**（无论是否携带凭据），`Mcp-Session-Id` 等会话头按敏感头处理；形似私网 IPv4（`127.1`、`2130706433`、`0x7f000001`、`0177.0.0.1` 等）永不获得 TLS 例外；重定向逐跳检查，跨主机剥离敏感头，query 令牌只回填到同源跳；所有传输 suspend 可取消
+- 🗜️ **压缩规划** —— 运行内与手动「压缩历史上下文」共用同一套 `ContextCompactor`：末尾至少 6 条消息永远保留原文，切点只能落在普通用户轮边界（绝不切在工具结果上、不拆散 tool_use / tool_result 配对），复用并续写已存检查点摘要，按历史总条数对齐重新加载后的覆盖范围；安全边界回退后用「新摘要 + 实际尾部」重新核算预算，超预算时只对额外纳入的旧消息做内容级截短，末尾 6 条原文仍超预算则标记 `overBudget` 告警
 - 🧠 **长期记忆** —— 自动记住你的称呼、偏好与明确要求记住的事，并在后续对话中作为背景资料带入；只保存在本机
 - 📚 **本地资料与证据问答** —— 导入 txt / md 文本资料，检索命中后按编号 `[n]` 引用；资料不足时客户端会强制返回固定拒答文案，敏感资料仅端侧模型可用
 

@@ -20,8 +20,9 @@ enum class CapabilityTier(val level: Int, val label: String) {
     ROOT(3, "Root");
 
     companion object {
+        /** 缺失或非法值一律 fail-closed 回落到最低档 STANDARD，避免配置错误被静默视为更高的无障碍档。 */
         fun fromName(raw: String?): CapabilityTier =
-            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: ACCESSIBILITY
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: STANDARD
     }
 }
 
