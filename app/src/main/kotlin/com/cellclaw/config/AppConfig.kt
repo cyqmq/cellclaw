@@ -227,6 +227,11 @@ class AppConfig @Inject constructor(
         get() = prefs.getLong("update_mirrors_at", 0L)
         set(value) = prefs.edit().putLong("update_mirrors_at", value).apply()
 
+    /** 高级/开发者选项：默认关闭，开启后在设置里显示技术细节与原始参数 */
+    var showDeveloperOptions: Boolean
+        get() = prefs.getBoolean("show_developer_options", false)
+        set(value) = prefs.edit().putBoolean("show_developer_options", value).apply()
+
     /** 工具审批策略持久化（全量映射） */
     var savedPolicies: String
         get() = prefs.getString("saved_policies", "") ?: ""

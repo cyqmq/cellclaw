@@ -128,7 +128,7 @@ fun SetupScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(Modifier.height(6.dp))
 
@@ -159,7 +159,7 @@ fun SetupScreen(
                 )
                 if (currentStep < 2) {
                     ClawTag(
-                        text = "${currentStep + 1} / 2",
+                        text = "第 ${currentStep + 1} 步 / 共 3 步",
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -177,33 +177,20 @@ fun SetupScreen(
                 }
             }
 
-            if (currentStep < 2) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            // 三步进度条：连接 AI → 选择用法 → 开始使用（每步独立一页）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (step in 0..2) {
+                    val active = currentStep >= step
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(6.dp)
                             .clip(CircleShape)
                             .background(
-                                Brush.horizontalGradient(
-                                    if (currentStep >= 0) ClawAccents.gradientHero
-                                    else listOf(
-                                        MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    )
-                                )
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (currentStep >= 1) Brush.horizontalGradient(ClawAccents.gradientHero)
+                                if (active) Brush.horizontalGradient(ClawAccents.gradientHero)
                                 else Brush.horizontalGradient(
                                     listOf(
                                         MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -214,6 +201,15 @@ fun SetupScreen(
                     )
                 }
             }
+            Text(
+                text = when (currentStep) {
+                    0 -> "第 1 步：连接你的 AI 模型"
+                    1 -> "第 2 步：选择怎么用"
+                    else -> "第 3 步：认识悬浮球"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             when (currentStep) {
                 0 -> ConnectModelStep(
@@ -356,7 +352,7 @@ private fun ConnectModelStep(
         else -> null
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
             Text(
                 "连接你的 AI",
@@ -420,7 +416,7 @@ private fun ConnectModelStep(
                     preset.defaultModel.isNotBlank() -> "默认使用 ${preset.defaultModel}，进去后可以在「我的模型」里换。"
                     else -> ""
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -503,7 +499,7 @@ private fun ConnectModelStep(
         if (hint != null) {
             Text(
                 hint,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
@@ -527,7 +523,7 @@ private fun ConnectModelStep(
         )
         Text(
             "不填 Key 也能先看界面和设置；真正要发消息时，会再提醒你回来连接。",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -556,7 +552,7 @@ private fun TrustRow(icon: ImageVector, title: String, body: String) {
             )
             Text(
                 body,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -581,7 +577,7 @@ private fun ModeStep(
     onStartInApp: () -> Unit,
     onBack: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(modifier = Modifier.padding(top = 2.dp)) {
             Text(
                 "你打算怎么用？",
@@ -702,7 +698,7 @@ private fun ModeStep(
                 }
                 Text(
                     "开启后回到 CellClaw 会直接弹出悬浮球，用 3 步演示告诉你怎么用。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
@@ -777,7 +773,7 @@ private fun ModeCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -835,7 +831,7 @@ private fun PermissionLine(
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(
                 description,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -865,7 +861,7 @@ private fun OverlayDemoStep(
     localizedHint: String?,
     onFinish: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ClawHeroCard(
             modifier = Modifier.fillMaxWidth(),
             gradient = ClawAccents.gradientLagoon,
@@ -931,7 +927,7 @@ private fun OverlayDemoStep(
         ) {
             Text(
                 localizedHint,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )
         }
@@ -939,7 +935,7 @@ private fun OverlayDemoStep(
 
     Text(
         "悬浮球可以拖动、贴边隐藏；位置、透明度和大小在「设置 → 悬浮球外观」里调。",
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 4.dp)
     )
@@ -1005,7 +1001,7 @@ private fun DemoStepCard(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     description,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

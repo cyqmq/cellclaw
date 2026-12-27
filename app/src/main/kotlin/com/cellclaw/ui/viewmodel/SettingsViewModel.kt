@@ -122,6 +122,9 @@ class SettingsViewModel @Inject constructor(
     private val _autoCheckUpdates = MutableStateFlow(appConfig.autoCheckUpdates)
     val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
 
+    private val _showDeveloperOptions = MutableStateFlow(appConfig.showDeveloperOptions)
+    val showDeveloperOptions: StateFlow<Boolean> = _showDeveloperOptions.asStateFlow()
+
     private val _mcpServerEnabled = MutableStateFlow(appConfig.mcpServerEnabled)
     val mcpServerEnabled: StateFlow<Boolean> = _mcpServerEnabled.asStateFlow()
 
@@ -301,6 +304,11 @@ class SettingsViewModel @Inject constructor(
         _wakeWordEnabled.value = enabled
     }
 
+    fun setShowDeveloperOptions(enabled: Boolean) {
+        appConfig.showDeveloperOptions = enabled
+        _showDeveloperOptions.value = enabled
+    }
+
     fun setAutoCheckUpdates(enabled: Boolean) {
         appConfig.autoCheckUpdates = enabled
         _autoCheckUpdates.value = enabled
@@ -368,7 +376,7 @@ class SettingsViewModel @Inject constructor(
 
     fun fetchUpdateMirrors() {
         viewModelScope.launch {
-            _updateMirrorStatus.value = "正在抓取推荐源并两轮测速（2.2s 快筛 + 7s 复测）…"
+            _updateMirrorStatus.value = "正在获取推荐下载源并测速，请稍候…"
             _updateMirrorStatus.value = runCatching { updateManager.refreshMirrors() }
                 .getOrElse { "测速失败：${it.message ?: it.javaClass.simpleName}" }
             _updateMirrorSummary.value = updateManager.mirrorSummary()

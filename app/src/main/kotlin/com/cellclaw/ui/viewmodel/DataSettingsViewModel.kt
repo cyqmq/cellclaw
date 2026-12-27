@@ -8,6 +8,7 @@ import com.cellclaw.memory.ConversationStore
 import com.cellclaw.memory.KnowledgeStore
 import com.cellclaw.model.ModelConfig
 import com.cellclaw.model.ModelRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ data class StorageStats(
     val knowledgeChunks: Int = 0
 )
 
+@HiltViewModel
 class DataSettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val appConfig: AppConfig,

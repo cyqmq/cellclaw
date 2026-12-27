@@ -224,11 +224,11 @@ class UpdateManager @Inject constructor(
     fun mirrorSummary(): String {
         val cached = loadCachedMirrors()
         return if (cached.isEmpty()) {
-            "自动：内置 ${MirrorDefaults.BUILTIN_ORIGINS.size} 个镜像（ghproxy.net / ghfast.top / fastgit.cc / gh-proxy.com）+ 直连 GitHub 兜底；下载前两轮测速（2.2s 快筛 + 7s 复测）"
+            "自动选择：内置 ${MirrorDefaults.BUILTIN_ORIGINS.size} 个下载源 + GitHub 兜底，下载前自动测速"
         } else {
             val top = cached.take(4).joinToString("、") { "${MirrorNormalizer.displayName(it.origin)} ${it.latencyMs}ms" }
             val more = if (cached.size > 4) " 等 ${cached.size} 个" else ""
-            "已测速排序：$top$more；失败自动换源，末位直连 GitHub"
+            "按速度排序：$top$more；失败自动换下一个，最后直连 GitHub"
         }
     }
 

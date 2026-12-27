@@ -157,7 +157,7 @@ fun SkillsScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // ── Hero：概览 + 安全规则 ────────────────────────────────
                 item {
@@ -216,7 +216,7 @@ fun SkillsScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             "安全规则：高危工具始终逐项询问，「拒绝」始终生效",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.bodyMedium,
                                             color = Color.White,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -492,8 +492,8 @@ private fun SafetyRuleLine(text: String) {
         Spacer(Modifier.width(4.dp))
         Text(
             text,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.9f)
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.92f)
         )
     }
 }
@@ -555,20 +555,6 @@ private fun SkillCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     SkillRiskBadge(risk)
-                    if (skill.isDeterministic) {
-                        ClawTag(
-                            text = "确定性",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    if (!skill.hashVerified && !skill.builtin) {
-                        ClawTag(
-                            text = "未校验",
-                            containerColor = StatusPending.copy(alpha = 0.16f),
-                            contentColor = StatusPending
-                        )
-                    }
                     if (!skill.enabled) {
                         ClawTag(
                             text = "已停用",
@@ -577,10 +563,10 @@ private fun SkillCard(
                         )
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     skill.description.ifBlank { "暂无说明" },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -618,12 +604,8 @@ private fun SkillCard(
             }
         }
 
-        // 安全提示条
+        // 操作行（风险提示与安全细则收进「执行流程」，卡片折叠时只留标题、说明和一句触发词）
         Spacer(Modifier.height(10.dp))
-        SkillSafetyStrip(skill)
-
-        // 操作行
-        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -710,8 +692,23 @@ private fun SkillCard(
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ClawSoftDivider()
+                SkillSafetyStrip(skill)
+                if (skill.isDeterministic) {
+                    Text(
+                        "确定性技能：不调用模型，按固定步骤执行。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (!skill.hashVerified && !skill.builtin) {
+                    Text(
+                        "这个技能经过修改或从外部导入，尚未校验。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = StatusPending
+                    )
+                }
                 Text(
                     "执行步骤",
                     style = MaterialTheme.typography.labelLarge,
@@ -720,7 +717,7 @@ private fun SkillCard(
                 if (skill.steps.isEmpty()) {
                     Text(
                         "还没有填写步骤",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
@@ -764,7 +761,7 @@ private fun SkillCard(
                 if (skill.tools.isEmpty()) {
                     Text(
                         "不需要额外能力，只按步骤给出文字建议",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
@@ -811,7 +808,7 @@ private fun SkillCard(
                     ) {
                         Text(
                             "该技能已停用，不会出现在聊天页推荐中，也不会被触发词匹配。",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -907,19 +904,19 @@ private fun SkillSafetyStrip(skill: Skill) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f))
         } else null,
         shape = RoundedCornerShape(16.dp),
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(17.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(7.dp))
             Text(
                 summary,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = fg
             )
         }

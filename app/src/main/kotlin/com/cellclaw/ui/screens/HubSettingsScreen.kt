@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,11 +56,20 @@ import com.cellclaw.ui.theme.modelStatusLabel
 import com.cellclaw.ui.viewmodel.ModelViewModel
 import com.cellclaw.ui.viewmodel.SettingsViewModel
 
+/** 设置页分页：一屏只展示一个分组，避免二十多行设置项堆在一起。 */
+private enum class SettingsTab(val label: String, val icon: ImageVector) {
+    COMMON("常用", Icons.Rounded.Tune),
+    APPEARANCE("外观", Icons.Rounded.Palette),
+    NOTIFY("通知", Icons.Rounded.NotificationsActive),
+    SERVICES("服务", Icons.Rounded.Extension),
+    ADVANCED("高级", Icons.Rounded.Build)
+}
+
 /**
  * 设置 · Shade 版（底部导航「设置」标签页）
  *
- * 大标题「设置」→ 主题色分组标签 → 墨灰卡片：AI 模型（主入口置顶）→ 外观与主题（颜色模式三选一 + 4 枚内置主题色圆形色板）
- * → 助手与通知 → 数据与关于。这里是唯一的设置入口，不再保留第二个完整设置页。
+ * 大标题「设置」→ 分页胶囊（常用 / 外观 / 通知 / 服务 / 高级）→ 墨灰卡片。
+ * 面向普通用户的文案一律用大白话；原始地址、令牌方式、工具清单等专业术语收进「高级」分页的开发者选项。
  */
 @Composable
 fun HubSettingsScreen(
@@ -83,6 +94,7 @@ fun HubSettingsScreen(
     val overlayEnabled by viewModel.overlayEnabled.collectAsState()
     val autoStartOnBoot by viewModel.autoStartOnBoot.collectAsState()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
+    val showDeveloperOptions by viewModel.showDeveloperOptions.collectAsState()
     val maxIterations by viewModel.maxIterations.collectAsState()
     val mcpServerEnabled by viewModel.mcpServerEnabled.collectAsState()
     val mcpAccessToken by viewModel.mcpAccessToken.collectAsState()
@@ -100,6 +112,7 @@ fun HubSettingsScreen(
     val modelList by modelViewModel.models.collectAsState()
     val activeModelId by modelViewModel.activeId.collectAsState()
     val activeModel = modelList.find { it.id == activeModelId }
+    var selectedTab by rememberSaveable { mutableStateOf(SettingsTab.COMMON) }
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var awaitingOverlayGrant by remember { mutableStateOf(false) }
     var hasNotificationPermission by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
@@ -156,6 +169,47 @@ fun HubSettingsScreen(
         }
     }
 
+    val onToggleNotificationReply: (Boolean) -> Unit = { enabled ->
+        if (!enabled) {
+            viewModel.setNotificationReplyEnabled(false)
+            refreshServiceNotification(context)
+        } else if (hasNotificationPermission) {
+            viewModel.setNotificationReplyEnabled(true)
+            refreshServiceNotification(context)
+        } else {
+            val activity = context.findActivity()
+            val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (
+                activity == null ||
+                    activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ||
+                    !askedNotificationPermission
+                )
+            if (canAsk) {
+                askedNotificationPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                openNotificationSettings(context)
+            }
+        }
+    }
+
+    val onToggleOverlay: (Boolean) -> Unit = { checked ->
+        if (checked) {
+            if (Settings.canDrawOverlays(context)) enableOverlay()
+            else requestOverlayPermission()
+        } else {
+            viewModel.setOverlayEnabled(false)
+            context.stopService(Intent(context, OverlayService::class.java))
+        }
+    }
+
+    val onToggleMcpServer: (Boolean) -> Unit = { enabled ->
+        viewModel.setMcpServerEnabled(enabled)
+        if (enabled) {
+            viewModel.ensureMcpToken()
+            showMcpDialog = true
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -178,6 +232,35 @@ fun HubSettingsScreen(
         hasNotificationPermission = isNotificationPermissionGranted(context)
     }
 
+    val overlayOn = overlayEnabled && overlayGranted
+    val profileSubtitle = when (permissionProfile) {
+        PermissionProfile.FULL_AUTO -> "当前：全自动 · 所有操作自动放行（高风险）"
+        else -> "当前：${permissionProfile.displayName} · ${permissionProfile.description}"
+    }
+    val availableTierText = capabilitySnapshot.available
+        .sortedBy { it.level }
+        .joinToString(" / ") { it.plainLabel() }
+    val notificationReplySubtitle = when {
+        !hasNotificationPermission -> "需要通知权限才能开启：点按后会跳转系统授权或应用通知设置"
+        notificationReplyEnabled -> "在通知栏直接输入问题、查看回复"
+        else -> "已关闭；开启后可在通知栏直接输入问题、查看回复"
+    }
+    val overlaySubtitle = when {
+        overlayOn -> "已开启：在其他应用上层显示"
+        overlayEnabled && !overlayGranted -> "需要系统授权「显示在其他应用的上层」"
+        else -> "点开关启用，会先跳转系统授权"
+    }
+    val mcpServerSubtitle = if (mcpServerEnabled) {
+        "已开启：仅本机可访问，需要访问口令"
+    } else {
+        "关闭；开启后本机其他应用（如桌面端）可以读取和等待通知"
+    }
+    val evidenceSubtitle = if (notificationEvidenceEnabled) {
+        "对限时、降价、订票等可疑说法，先联网核实再决定是否提醒"
+    } else {
+        "已关闭：通知直接送达，不做核实"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -190,518 +273,613 @@ fun HubSettingsScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // 大标题（唯一设置页，右上角不再放第二个「完整设置」入口）
             Text(
                 "设置",
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 22.dp, end = 16.dp, top = 18.dp, bottom = 4.dp)
+                    .padding(start = 22.dp, end = 16.dp, top = 14.dp, bottom = 2.dp)
             )
+
+            // 设置分页：常用 / 外观 / 通知 / 服务 / 高级
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (tab in SettingsTab.entries) {
+                    ClawPill(
+                        text = tab.label,
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        leadingIcon = tab.icon
+                    )
+                }
+            }
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // ── AI 模型（主入口置顶）────────────────────────────────
-                ShadeSectionLabel("AI 模型")
-                val activeStatus = activeModel?.let { modelViewModel.statusOf(it) }
-                val modelStatusColorValue = modelStatusColor(activeStatus)
-                ClawHeroCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    gradient = ClawAccents.gradientHero,
-                    shape = RoundedCornerShape(30.dp),
-                    onClick = onOpenModels,
-                    contentPadding = PaddingValues(18.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (activeModel != null) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color.White.copy(alpha = 0.94f)
-                            ) {
-                                Box(Modifier.padding(4.dp)) {
-                                    ModelAvatar(
-                                        providerType = activeModel.providerType,
-                                        fallbackText = activeModel.title,
-                                        size = 42.dp
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color.White.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Memory,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "我的模型",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.82f)
-                            )
-                            Text(
-                                text = activeModel?.title ?: "还没有连接模型",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                when (selectedTab) {
+                    // ── 常用 ──────────────────────────────────────────
+                    SettingsTab.COMMON -> {
+                        ShadeSectionLabel("AI 模型")
+                        val activeStatus = activeModel?.let { modelViewModel.statusOf(it) }
+                        val modelStatusColorValue = modelStatusColor(activeStatus)
+                        ClawHeroCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            gradient = ClawAccents.gradientHero,
+                            shape = RoundedCornerShape(30.dp),
+                            onClick = onOpenModels,
+                            contentPadding = PaddingValues(18.dp)
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (activeModel != null) modelStatusColorValue else Color.White.copy(alpha = 0.6f))
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = activeModel?.let {
-                                        val provider = ProviderPresets.byType(it.providerType)?.shortName ?: it.providerType
-                                        "$provider · ${modelStatusLabel(activeStatus)}"
-                                    } ?: "点这里连接 AI 模型",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.88f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-                ClawGroupCard {
-                    ClawSettingRow(
-                        icon = Icons.Rounded.RocketLaunch,
-                        title = "快速入门",
-                        subtitle = "一步步配置服务商与模型",
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        container = MaterialTheme.colorScheme.tertiaryContainer,
-                        onClick = onOpenQuickStart,
-                        showDivider = false
-                    )
-                }
-
-                // ── 外观与主题 ──────────────────────────────────────────
-                ShadeSectionLabel("外观与主题")
-                ClawCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(28.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
-                ) {
-                    // 颜色模式
-                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.Palette,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "颜色模式",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    "跟随系统 / 浅色 / 深色",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                Triple("system", "跟随系统", Icons.Rounded.BrightnessAuto),
-                                Triple("light", "浅色", Icons.Rounded.LightMode),
-                                Triple("dark", "深色", Icons.Rounded.DarkMode)
-                            ).forEach { (value, label, icon) ->
-                                ClawPill(
-                                    text = label,
-                                    selected = themeMode == value,
-                                    onClick = { viewModel.setThemeMode(value) },
-                                    leadingIcon = icon,
-                                    modifier = Modifier.weight(1f),
-                                    fillWidth = true
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                    )
-
-                    // 内置主题色（标题旁明确显示当前主题名）
-                    val currentAccent = ClawAccent.fromId(accentId)
-                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.ColorLens,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "内置主题色",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ClawTag(
-                                        text = "当前：${currentAccent.label}",
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        icon = Icons.Rounded.Check
-                                    )
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    "点按色板立即切换；主色统一用于开关、选中态与分组标题",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            for (accent in ClawAccent.entries) {
-                                AccentSwatch(
-                                    accent = accent,
-                                    selected = accent.id == currentAccent.id,
-                                    onClick = { ThemeModeHolder.setAccent(accent.id) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                    }
-                }
-
-                // ── 助手与通知 ──────────────────────────────────────────
-                ShadeSectionLabel("助手与通知")
-                val overlayOn = overlayEnabled && overlayGranted
-                val profileSubtitle = when (permissionProfile) {
-                    PermissionProfile.FULL_AUTO -> "当前：全自动 · 所有操作自动放行（高风险）"
-                    else -> "当前：${permissionProfile.displayName} · ${permissionProfile.description}"
-                }
-                ClawGroupCard {
-                    ClawToggleRow(
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = "通知栏提问",
-                        subtitle = when {
-                            !hasNotificationPermission -> "需要通知权限才能开启：点按后会跳转系统授权或应用通知设置"
-                            notificationReplyEnabled -> "在通知栏直接输入问题、查看回复"
-                            else -> "已关闭；开启后可在通知栏直接输入问题、查看回复"
-                        },
-                        checked = notificationReplyEnabled,
-                        onCheckedChange = { enabled ->
-                            if (!enabled) {
-                                viewModel.setNotificationReplyEnabled(false)
-                                refreshServiceNotification(context)
-                            } else if (hasNotificationPermission) {
-                                viewModel.setNotificationReplyEnabled(true)
-                                refreshServiceNotification(context)
-                            } else {
-                                val activity = context.findActivity()
-                                val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (
-                                    activity == null ||
-                                        activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ||
-                                        !askedNotificationPermission
-                                    )
-                                if (canAsk) {
-                                    askedNotificationPermission = true
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                if (activeModel != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color.White.copy(alpha = 0.94f)
+                                    ) {
+                                        Box(Modifier.padding(4.dp)) {
+                                            ModelAvatar(
+                                                providerType = activeModel.providerType,
+                                                fallbackText = activeModel.title,
+                                                size = 42.dp
+                                            )
+                                        }
+                                    }
                                 } else {
-                                    openNotificationSettings(context)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Color.White.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Memory,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    ClawToggleRow(
-                        icon = Icons.Rounded.RestartAlt,
-                        title = "开机自启",
-                        subtitle = if (autoStartOnBoot) {
-                            "重启后自动启动后台服务，悬浮球与通知栏提问随即可用"
-                        } else {
-                            "重启后需打开应用才恢复后台；期间悬浮球与通知栏提问不可用"
-                        },
-                        checked = autoStartOnBoot,
-                        onCheckedChange = { viewModel.setAutoStartOnBoot(it) },
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    ClawToggleRow(
-                        icon = Icons.Rounded.PictureInPictureAlt,
-                        title = "悬浮球",
-                        subtitle = when {
-                            overlayOn -> "已开启：在其他应用上层显示"
-                            overlayEnabled && !overlayGranted -> "需要系统授权「显示在其他应用的上层」"
-                            else -> "点开关启用，会先跳转系统授权"
-                        },
-                        checked = overlayOn,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                if (Settings.canDrawOverlays(context)) enableOverlay()
-                                else requestOverlayPermission()
-                            } else {
-                                viewModel.setOverlayEnabled(false)
-                                context.stopService(Intent(context, OverlayService::class.java))
-                            }
-                        },
-                        tint = if (overlayEnabled && !overlayGranted) StatusPending else MaterialTheme.colorScheme.secondary
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "悬浮球外观与位置",
-                        subtitle = "大小、不透明度、默认展开、贴边",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenOverlay
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Notifications,
-                        title = "通知使用权",
-                        subtitle = "仅在本机读取最近通知用于整理；你提问或触发规则时，相关内容才会发给你配置的 AI 服务商",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = { openShadeSystemPage(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Mic,
-                        title = "唤醒词与语音",
-                        subtitle = "语音输入、自动朗读与唤醒词「CellClaw」",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenVoice
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Shield,
-                        title = "权限模式与操作确认",
-                        subtitle = profileSubtitle,
-                        tint = if (permissionProfile == PermissionProfile.FULL_AUTO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        onClick = onOpenApprovals,
-                        trailing = if (permissionProfile == PermissionProfile.FULL_AUTO) {
-                            {
-                                ClawTag(
-                                    text = "高风险",
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "我的模型",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White.copy(alpha = 0.82f)
+                                    )
+                                    Text(
+                                        text = activeModel?.title ?: "还没有连接模型",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(if (activeModel != null) modelStatusColorValue else Color.White.copy(alpha = 0.6f))
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = activeModel?.let {
+                                                val provider = ProviderPresets.byType(it.providerType)?.shortName ?: it.providerType
+                                                "$provider · ${modelStatusLabel(activeStatus)}"
+                                            } ?: "点这里连接 AI 模型",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.9f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
-                        } else null
-                    )
-                    ClawToggleRow(
-                        icon = Icons.Rounded.Public,
-                        title = "本地通知 MCP",
-                        subtitle = if (mcpServerEnabled) {
-                            "已开启：仅监听 127.0.0.1:8765，使用令牌鉴权；仅本机可访问"
-                        } else {
-                            "关闭；开启后供本地桌面/IDE 通过 MCP 读取与等待通知"
-                        },
-                        checked = mcpServerEnabled,
-                        onCheckedChange = { enabled ->
-                            viewModel.setMcpServerEnabled(enabled)
-                            if (enabled) {
-                                viewModel.ensureMcpToken()
-                                showMcpDialog = true
-                            }
-                        },
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    if (mcpServerEnabled) {
-                        ClawSettingRow(
-                            icon = Icons.Rounded.Key,
-                            title = "MCP 访问令牌",
-                            subtitle = "点按查看端点与访问令牌（请勿分享给不可信应用）",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            onClick = {
-                                viewModel.ensureMcpToken()
-                                showMcpDialog = true
-                            }
-                        )
-                    }
-                    ClawToggleRow(
-                        icon = Icons.Rounded.Shield,
-                        title = "通知证据核验",
-                        subtitle = if (notificationEvidenceEnabled) {
-                            "对限时/降价/订票等声明先用 SerpApi 实时检索再决定提醒；搜索失败保留原通知；来电、闹钟、消息、导航等直接送达"
-                        } else {
-                            "已关闭：通过入口过滤的通知直接送达，不做检索"
-                        },
-                        checked = notificationEvidenceEnabled,
-                        onCheckedChange = { viewModel.setNotificationEvidenceEnabled(it) },
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Key,
-                        title = "证据核验 SerpApi Key",
-                        subtitle = if (serpApiConfigured) {
-                            "已配置（Keystore 加密保存）；仅用于核验可疑营销/订票声明"
-                        } else {
-                            "未配置：缺少 Key 时不会检索，也绝不压制任何通知"
-                        },
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            serpApiInput = ""
-                            showSerpApiDialog = true
                         }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "通知过滤名单",
-                        subtitle = "银行/验证码/2FA/健康类包始终入口拒收；可另设黑名单与白名单",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            blocklistInput = notificationBlocklist
-                            allowlistInput = notificationAllowlist
-                            showFilterDialog = true
-                        }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Shield,
-                        title = "能力档位",
-                        subtitle = "已锁定：${capabilityTierLock.label} · 已就绪：${capabilitySnapshot.available.sortedBy { it.level }.joinToString(" / ") { it.label }}（标准→无障碍→Shizuku→Root 叠加，绝不静默提权）",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            viewModel.refreshCapabilitySnapshot()
-                            showCapabilityDialog = true
-                        }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Public,
-                        title = "MCP 客户端",
-                        subtitle = if (mcpClientConfigs.isEmpty()) {
-                            "未配置；可连接 http / SSE / stdio 外部 MCP 服务，工具以 mcp__服务__工具 注册并默认需审批"
-                        } else {
-                            mcpClientConfigs.joinToString("，") { cfg ->
-                                "${cfg.name}（${mcpStatusLabel(cfg, mcpClientStatuses[cfg.name])}）"
-                            }
-                        },
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            viewModel.refreshMcpClientConfigs()
-                            // 打开列表时后台重试连接，状态由 mcpClientManager.statuses StateFlow 实时驱动
-                            viewModel.refreshMcpClients()
-                            showMcpClientDialog = true
-                        }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "技能",
-                        subtitle = "用日常中文描述想让助手替你完成的事",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenSkills,
-                        showDivider = false
-                    )
-                }
-
-                // ── 数据与关于 ──────────────────────────────────────────
-                ShadeSectionLabel("数据与关于")
-                ClawGroupCard {
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Person,
-                        title = "个人资料与人格",
-                        subtitle = "用户名、人设与称呼",
-                        onClick = onOpenProfile
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Backup,
-                        title = "数据备份与存储",
-                        subtitle = "导出 / 导入配置与个人资料（不含 API Key），清理缓存与会话",
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = onOpenDataSettings
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Info,
-                        title = "崩溃报告",
-                        subtitle = "崩溃面包屑（最近 100 条轨迹）随堆栈脱敏写入本机（最多 20 份）；下次启动提示并可清除",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            val report = viewModel.pendingCrashReport()
-                            if (report == null) {
-                                crashDialogTitle = "崩溃报告"
-                                crashDialogText = "没有待处理的崩溃报告。\n\n已启用：崩溃面包屑（100 条 / 每条 ≤200 字）、链到上一崩溃处理器、线程+堆栈+轨迹脱敏落盘、最多 20 份、下次启动后台通知、自动重启（2 分钟内最多 3 次，防崩溃循环）。"
-                                crashDialogHasPending = false
-                            } else {
-                                crashDialogTitle = "上次运行崩溃 · ${report.threadName}"
-                                crashDialogText = report.content
-                                crashDialogHasPending = true
-                            }
-                            showCrashDialog = true
-                        }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "单次任务步数上限",
-                        subtitle = "达到上限自动停止，避免模型反复调用工具消耗额度",
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = { showIterationsDialog = true },
-                        trailing = {
-                            ClawTag(
-                                text = "$maxIterations 步",
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        Spacer(Modifier.height(8.dp))
+                        ClawGroupCard {
+                            ClawSettingRow(
+                                icon = Icons.Rounded.RocketLaunch,
+                                title = "快速入门",
+                                subtitle = "一步步配置服务商与模型",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                container = MaterialTheme.colorScheme.tertiaryContainer,
+                                onClick = onOpenQuickStart,
+                                showDivider = false
                             )
                         }
-                    )
-                    ClawToggleRow(
-                        icon = Icons.Rounded.SystemUpdateAlt,
-                        title = "自动检查更新",
-                        subtitle = "打开应用时检查新版本，发现后弹窗提示，可忽略",
-                        checked = autoCheckUpdates,
-                        onCheckedChange = { viewModel.setAutoCheckUpdates(it) },
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Public,
-                        title = "更新下载源",
-                        subtitle = updateMirrorSummary,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            viewModel.refreshUpdateMirrorDialog()
-                            showMirrorDialog = true
+
+                        ShadeSectionLabel("常用开关")
+                        ClawGroupCard {
+                            ClawToggleRow(
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "通知栏提问",
+                                subtitle = notificationReplySubtitle,
+                                checked = notificationReplyEnabled,
+                                onCheckedChange = onToggleNotificationReply,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            ClawToggleRow(
+                                icon = Icons.Rounded.RestartAlt,
+                                title = "开机自启",
+                                subtitle = if (autoStartOnBoot) {
+                                    "重启后自动启动后台服务，悬浮球与通知栏提问随即可用"
+                                } else {
+                                    "重启后需打开应用才恢复后台；期间悬浮球与通知栏提问不可用"
+                                },
+                                checked = autoStartOnBoot,
+                                onCheckedChange = { viewModel.setAutoStartOnBoot(it) },
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            ClawToggleRow(
+                                icon = Icons.Rounded.PictureInPictureAlt,
+                                title = "悬浮球",
+                                subtitle = overlaySubtitle,
+                                checked = overlayOn,
+                                onCheckedChange = onToggleOverlay,
+                                tint = if (overlayEnabled && !overlayGranted) StatusPending else MaterialTheme.colorScheme.secondary
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Mic,
+                                title = "唤醒词与语音",
+                                subtitle = "语音输入、自动朗读与唤醒词「CellClaw」",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = onOpenVoice
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Shield,
+                                title = "权限模式与操作确认",
+                                subtitle = profileSubtitle,
+                                tint = if (permissionProfile == PermissionProfile.FULL_AUTO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                onClick = onOpenApprovals,
+                                trailing = if (permissionProfile == PermissionProfile.FULL_AUTO) {
+                                    {
+                                        ClawTag(
+                                            text = "高风险",
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                } else null,
+                                showDivider = false
+                            )
                         }
-                    )
-                    ClawSettingRow(
-                        icon = Icons.Rounded.Info,
-                        title = "关于 CellClaw",
-                        subtitle = "版本、更新检查、项目主页与开源协议",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        onClick = onOpenAbout,
-                        showDivider = false
-                    )
+
+                        ShadeSectionLabel("数据与关于")
+                        ClawGroupCard {
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Person,
+                                title = "个人资料与人格",
+                                subtitle = "用户名、人设与称呼",
+                                onClick = onOpenProfile
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Backup,
+                                title = "数据备份与存储",
+                                subtitle = "导出 / 导入配置与个人资料（不含 API Key），清理缓存与会话",
+                                tint = MaterialTheme.colorScheme.primary,
+                                onClick = onOpenDataSettings
+                            )
+                            ClawToggleRow(
+                                icon = Icons.Rounded.SystemUpdateAlt,
+                                title = "自动检查更新",
+                                subtitle = "打开应用时检查新版本，发现后弹窗提示，可忽略",
+                                checked = autoCheckUpdates,
+                                onCheckedChange = { viewModel.setAutoCheckUpdates(it) },
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Info,
+                                title = "关于 CellClaw",
+                                subtitle = "版本、更新检查、项目主页与开源协议",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                onClick = onOpenAbout,
+                                showDivider = false
+                            )
+                        }
+                    }
+
+                    // ── 外观 ──────────────────────────────────────────
+                    SettingsTab.APPEARANCE -> {
+                        ShadeSectionLabel("外观与主题")
+                        ClawCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(28.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.Palette,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "颜色模式",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            "跟随系统 / 浅色 / 深色",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(
+                                        Triple("system", "跟随系统", Icons.Rounded.BrightnessAuto),
+                                        Triple("light", "浅色", Icons.Rounded.LightMode),
+                                        Triple("dark", "深色", Icons.Rounded.DarkMode)
+                                    ).forEach { (value, label, icon) ->
+                                        ClawPill(
+                                            text = label,
+                                            selected = themeMode == value,
+                                            onClick = { viewModel.setThemeMode(value) },
+                                            leadingIcon = icon,
+                                            modifier = Modifier.weight(1f),
+                                            fillWidth = true
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+
+                            val currentAccent = ClawAccent.fromId(accentId)
+                            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.ColorLens,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                "内置主题色",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            ClawTag(
+                                                text = "当前：${currentAccent.label}",
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                icon = Icons.Rounded.Check
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            "点按色板立即切换",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(16.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    for (accent in ClawAccent.entries) {
+                                        AccentSwatch(
+                                            accent = accent,
+                                            selected = accent.id == currentAccent.id,
+                                            onClick = { ThemeModeHolder.setAccent(accent.id) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                            }
+                        }
+
+                        ShadeSectionLabel("悬浮球")
+                        ClawGroupCard {
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "悬浮球外观与位置",
+                                subtitle = "大小、不透明度、默认展开、贴边",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = onOpenOverlay,
+                                showDivider = false
+                            )
+                        }
+                    }
+
+                    // ── 通知 ──────────────────────────────────────────
+                    SettingsTab.NOTIFY -> {
+                        ShadeSectionLabel("通知")
+                        ClawGroupCard {
+                            ClawToggleRow(
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "通知栏提问",
+                                subtitle = notificationReplySubtitle,
+                                checked = notificationReplyEnabled,
+                                onCheckedChange = onToggleNotificationReply,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Notifications,
+                                title = "通知使用权",
+                                subtitle = "仅在本机读取最近通知用于整理；你提问或触发规则时，相关内容才会发给你配置的 AI 服务商",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = { openShadeSystemPage(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+                            )
+                            ClawToggleRow(
+                                icon = Icons.Rounded.Shield,
+                                title = "通知证据核验",
+                                subtitle = evidenceSubtitle,
+                                checked = notificationEvidenceEnabled,
+                                onCheckedChange = { viewModel.setNotificationEvidenceEnabled(it) },
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Key,
+                                title = "网络证据检索 Key",
+                                subtitle = if (serpApiConfigured) {
+                                    "已配置（加密保存）；仅用于核实可疑的营销或订票信息"
+                                } else {
+                                    "未配置：缺少 Key 时不会联网核实，也不会拦下通知"
+                                },
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    serpApiInput = ""
+                                    showSerpApiDialog = true
+                                }
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "通知过滤名单",
+                                subtitle = "银行、验证码、健康类应用的通知始终不接收；可另设不接收与只接收名单",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    blocklistInput = notificationBlocklist
+                                    allowlistInput = notificationAllowlist
+                                    showFilterDialog = true
+                                },
+                                showDivider = false
+                            )
+                        }
+                    }
+
+                    // ── 服务 ──────────────────────────────────────────
+                    SettingsTab.SERVICES -> {
+                        ShadeSectionLabel("助手服务")
+                        ClawGroupCard {
+                            ClawToggleRow(
+                                icon = Icons.Rounded.PictureInPictureAlt,
+                                title = "悬浮球",
+                                subtitle = overlaySubtitle,
+                                checked = overlayOn,
+                                onCheckedChange = onToggleOverlay,
+                                tint = if (overlayEnabled && !overlayGranted) StatusPending else MaterialTheme.colorScheme.secondary
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "悬浮球外观与位置",
+                                subtitle = "大小、不透明度、默认展开、贴边",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = onOpenOverlay
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Mic,
+                                title = "唤醒词与语音",
+                                subtitle = "语音输入、自动朗读与唤醒词「CellClaw」",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = onOpenVoice
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Shield,
+                                title = "权限模式与操作确认",
+                                subtitle = profileSubtitle,
+                                tint = if (permissionProfile == PermissionProfile.FULL_AUTO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                onClick = onOpenApprovals
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Shield,
+                                title = "能力档位",
+                                subtitle = "最高权限档：${capabilityTierLock.plainLabel()} · 已就绪 ${capabilitySnapshot.available.size} 项",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    viewModel.refreshCapabilitySnapshot()
+                                    showCapabilityDialog = true
+                                },
+                                trailing = {
+                                    ClawTag(
+                                        text = "详情",
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "技能",
+                                subtitle = "用日常中文描述想让助手替你完成的事",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = onOpenSkills
+                            )
+                            ClawToggleRow(
+                                icon = Icons.Rounded.Public,
+                                title = "通知共享服务",
+                                subtitle = mcpServerSubtitle,
+                                checked = mcpServerEnabled,
+                                onCheckedChange = onToggleMcpServer,
+                                tint = MaterialTheme.colorScheme.primary,
+                                showDivider = mcpServerEnabled
+                            )
+                            if (mcpServerEnabled) {
+                                ClawSettingRow(
+                                    icon = Icons.Rounded.Key,
+                                    title = "访问口令",
+                                    subtitle = "点按查看本机地址与访问口令（请勿分享给不可信应用）",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    onClick = {
+                                        viewModel.ensureMcpToken()
+                                        showMcpDialog = true
+                                    },
+                                    showDivider = false
+                                )
+                            }
+                        }
+                    }
+
+                    // ── 高级 ──────────────────────────────────────────
+                    SettingsTab.ADVANCED -> {
+                        ShadeSectionLabel("高级")
+                        ClawGroupCard {
+                            ClawToggleRow(
+                                icon = Icons.Rounded.Build,
+                                title = "开发者选项",
+                                subtitle = "显示专业术语、原始地址与工具清单；普通使用无需开启",
+                                checked = showDeveloperOptions,
+                                onCheckedChange = { viewModel.setShowDeveloperOptions(it) },
+                                tint = MaterialTheme.colorScheme.primary,
+                                showDivider = false
+                            )
+                        }
+
+                        ShadeSectionLabel("工具与服务")
+                        ClawGroupCard {
+                            ClawToggleRow(
+                                icon = Icons.Rounded.Public,
+                                title = if (showDeveloperOptions) "本地通知 MCP（服务端）" else "通知共享服务",
+                                subtitle = mcpServerSubtitle,
+                                checked = mcpServerEnabled,
+                                onCheckedChange = onToggleMcpServer,
+                                tint = MaterialTheme.colorScheme.primary,
+                                showDivider = mcpServerEnabled
+                            )
+                            if (mcpServerEnabled) {
+                                ClawSettingRow(
+                                    icon = Icons.Rounded.Key,
+                                    title = "访问口令",
+                                    subtitle = "点按查看本机地址与访问口令（请勿分享给不可信应用）",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    onClick = {
+                                        viewModel.ensureMcpToken()
+                                        showMcpDialog = true
+                                    }
+                                )
+                            }
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Public,
+                                title = if (showDeveloperOptions) "MCP 客户端" else "外部工具服务",
+                                subtitle = if (mcpClientConfigs.isEmpty()) {
+                                    "未配置；可连接外部工具服务（网址 / 实时通道 / 本地命令），使用前默认需要你同意"
+                                } else {
+                                    mcpClientConfigs.joinToString("，") { cfg ->
+                                        "${cfg.name}（${mcpStatusLabel(cfg, mcpClientStatuses[cfg.name])}）"
+                                    }
+                                },
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    viewModel.refreshMcpClientConfigs()
+                                    // 打开列表时后台重试连接，状态由 mcpClientManager.statuses StateFlow 实时驱动
+                                    viewModel.refreshMcpClients()
+                                    showMcpClientDialog = true
+                                }
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Shield,
+                                title = "能力档位",
+                                subtitle = "最高权限档：${capabilityTierLock.plainLabel()} · 已就绪 ${capabilitySnapshot.available.size} 项",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    viewModel.refreshCapabilitySnapshot()
+                                    showCapabilityDialog = true
+                                },
+                                trailing = {
+                                    ClawTag(
+                                        text = "详情",
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Info,
+                                title = "崩溃报告",
+                                subtitle = "记录异常退出信息，仅保存在本机；下次启动会提示，可随时清除",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    val report = viewModel.pendingCrashReport()
+                                    if (report == null) {
+                                        crashDialogTitle = "崩溃报告"
+                                        crashDialogText = buildString {
+                                            append("没有待处理的崩溃报告。\n\n")
+                                            append("已开启：异常退出时自动记录出错位置与最近的操作，脱敏后只保存在本机（最多保留 20 份），下次启动会提醒你，可随时清除。")
+                                            if (showDeveloperOptions) {
+                                                append("\n\n技术细节：最近 100 条面包屑（每条 ≤200 字）、链到上一崩溃处理器、线程+堆栈+轨迹脱敏落盘、最多 20 份、下次启动后台通知、2 分钟内最多自动重启 3 次防崩溃循环。")
+                                            }
+                                        }
+                                        crashDialogHasPending = false
+                                    } else {
+                                        crashDialogTitle = "上次运行崩溃 · ${report.threadName}"
+                                        crashDialogText = report.content
+                                        crashDialogHasPending = true
+                                    }
+                                    showCrashDialog = true
+                                }
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "单次任务步数上限",
+                                subtitle = "达到上限自动停止，避免模型反复调用工具消耗额度",
+                                tint = MaterialTheme.colorScheme.primary,
+                                onClick = { showIterationsDialog = true },
+                                trailing = {
+                                    ClawTag(
+                                        text = "$maxIterations 步",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            )
+                            ClawSettingRow(
+                                icon = Icons.Rounded.Public,
+                                title = "更新下载源",
+                                subtitle = updateMirrorSummary,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    viewModel.refreshUpdateMirrorDialog()
+                                    showMirrorDialog = true
+                                },
+                                showDivider = false
+                            )
+                        }
+                    }
                 }
 
                 // 给底部悬浮导航留出完整空间，避免末尾内容被遮住半截
@@ -725,8 +903,8 @@ fun HubSettingsScreen(
         ClawDialog(
             onDismissRequest = { showMcpDialog = false },
             icon = Icons.Rounded.Public,
-            title = "本地通知 MCP",
-            confirmLabel = "复制令牌并关闭",
+            title = if (showDeveloperOptions) "本地通知 MCP" else "本机通知服务",
+            confirmLabel = "复制口令并关闭",
             onConfirm = {
                 val generated = viewModel.ensureMcpToken()
                 runCatching {
@@ -738,14 +916,9 @@ fun HubSettingsScreen(
             dismissLabel = "关闭",
             text = {
                 Text(
-                    "端点：${viewModel.mcpEndpoint()}",
-                    style = MaterialTheme.typography.bodySmall,
+                    "仅本机可访问，其他设备无法连接。把下面的访问口令填到桌面端或 IDE 的设置里即可。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    "鉴权：Authorization: Bearer <令牌>（兼容 Basic 或 ?token=，仅 127.0.0.1）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ClawTonalBox(
                     modifier = Modifier.fillMaxWidth(),
@@ -761,10 +934,20 @@ fun HubSettingsScreen(
                     )
                 }
                 Text(
-                    "工具：getCurrentNotifications / waitForNotification / stopWaitingForNotification / getNotificationDigest / getInterruptDecisions / recordInterruptionFeedback / dismissNotification / dismissNotifications / markNotificationsOpened；支持 ?level=critical 过滤；SSE 推送 notifications/message；限流 100 次/15 分钟。",
-                    style = MaterialTheme.typography.labelSmall,
+                    "访问口令：仅本机可用；支持三种方式（请求头、基础认证或网址参数）。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (showDeveloperOptions) {
+                    Text(
+                        "端点：${viewModel.mcpEndpoint()}\n" +
+                            "鉴权：Authorization: Bearer <令牌>（兼容 Basic 或 ?token=，仅 127.0.0.1）\n" +
+                            "工具：getCurrentNotifications / waitForNotification / stopWaitingForNotification / getNotificationDigest / getInterruptDecisions / recordInterruptionFeedback / dismissNotification / dismissNotifications / markNotificationsOpened；支持 ?level=critical 过滤；SSE 推送 notifications/message；限流 100 次/15 分钟。",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         )
     }
@@ -773,7 +956,7 @@ fun HubSettingsScreen(
         ClawDialog(
             onDismissRequest = { showSerpApiDialog = false },
             icon = Icons.Rounded.Shield,
-            title = "证据核验 SerpApi Key",
+            title = "网络证据检索 Key",
             confirmLabel = "保存",
             onConfirm = {
                 viewModel.saveSerpApiKey(serpApiInput)
@@ -788,8 +971,8 @@ fun HubSettingsScreen(
             },
             text = {
                 Text(
-                    "用于对“限时、降价、订票”等声明做实时检索核验。Key 以 Android Keystore 加密保存，不会出现在导出备份中。未配置或检索失败时保留原通知，绝不静默。",
-                    style = MaterialTheme.typography.bodySmall,
+                    "用于对「限时、降价、订票」等可疑说法做联网核实。Key 加密保存在这台手机上，不会出现在导出备份中。未配置或检索失败时保留原通知，不会悄悄拦下。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
@@ -797,9 +980,16 @@ fun HubSettingsScreen(
                     onValueChange = { serpApiInput = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text(if (serpApiConfigured) "输入新 Key 以替换" else "SerpApi API Key") },
+                    label = { Text(if (serpApiConfigured) "输入新 Key 以替换" else "网络证据检索 Key") },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
                 )
+                if (showDeveloperOptions) {
+                    Text(
+                        "服务：SerpApi（支持通过 Key 做实时网页检索）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         )
     }
@@ -817,23 +1007,30 @@ fun HubSettingsScreen(
             dismissLabel = "取消",
             text = {
                 Text(
-                    "银行、验证码、2FA、健康类包（.banking/.bank/.authenticator/.otp/.health/.medical/.2fa/.totp）与 CellClaw 自身通知始终在入口拒收，不进入内存、不上送 MCP、也不参与核验。",
-                    style = MaterialTheme.typography.bodySmall,
+                    "银行、验证码、两步验证、健康类应用以及 CellClaw 自己的通知始终在入口拦下：不保存、不共享、也不参与核实。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (showDeveloperOptions) {
+                    Text(
+                        "匹配规则：包名包含 .banking/.bank/.authenticator/.otp/.health/.medical/.2fa/.totp。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedTextField(
                     value = blocklistInput,
                     onValueChange = { blocklistInput = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("黑名单包名（逗号或空格分隔）") }
+                    label = { Text("不接收的应用（包名，逗号或空格分隔）") }
                 )
                 OutlinedTextField(
                     value = allowlistInput,
                     onValueChange = { allowlistInput = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("白名单（留空=不限制；非空时只采集名单内）") }
+                    label = { Text("只接收这些应用（留空=不限制）") }
                 )
             }
         )
@@ -844,13 +1041,13 @@ fun HubSettingsScreen(
             onDismissRequest = { showMirrorDialog = false },
             icon = Icons.Rounded.Public,
             title = "更新下载源",
-            confirmLabel = "抓取推荐源并测速",
+            confirmLabel = "重新测速并换源",
             onConfirm = { viewModel.fetchUpdateMirrors() },
             dismissLabel = "关闭",
             text = {
                 Text(
-                    "下载安装包前按延迟排序镜像源（内置 ghproxy.net / ghfast.top / fastgit.cc / gh-proxy.com 等），逐源尝试，校验失败自动换下一个，末位兜底直连 GitHub。可一键抓取推荐源清单（git.hiwiki.org/zh-CN/mirrors）并做两轮分级测速：2.2 秒快筛 + 7 秒复测，使用真实 Range 请求，返回 text/html 或超时的节点判为不可用。",
-                    style = MaterialTheme.typography.bodySmall,
+                    "下载安装包时会按速度依次尝试多个下载源，当前源失败会自动换下一个，最后直接连接 GitHub。也可以现在重新获取推荐源并测速。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ClawTonalBox(
@@ -861,8 +1058,9 @@ fun HubSettingsScreen(
                 ) {
                     Text(
                         text = updateMirrorStatus.ifBlank { updateMirrorSummary },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = if (showDeveloperOptions) androidx.compose.ui.text.font.FontFamily.Monospace
+                        else androidx.compose.ui.text.font.FontFamily.Default,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -871,10 +1069,17 @@ fun HubSettingsScreen(
                     )
                 }
                 Text(
-                    "下载先写入 .part 临时文件，通过 zip/CRC/sha256 完整性门禁并 fsync 后才改名为正式 APK，签名校验通过后才允许安装。",
-                    style = MaterialTheme.typography.labelSmall,
+                    "安装包会先下载为临时文件，确认完整、未被篡改且签名一致后才会提示安装。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (showDeveloperOptions) {
+                    Text(
+                        "内置 ghproxy.net / ghfast.top / fastgit.cc / gh-proxy.com；推荐源清单 git.hiwiki.org/zh-CN/mirrors；两轮测速：2.2 秒快筛 + 7 秒复测，真实 Range 请求，返回 text/html 或超时的节点判为不可用。\n安装包先写入 .part 临时文件，fsync 后通过 zip/CRC/sha256 完整性校验才改名为正式 APK。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         )
     }
@@ -888,14 +1093,14 @@ fun HubSettingsScreen(
             onConfirm = { showCapabilityDialog = false },
             text = {
                 Text(
-                    "显式锁定最高可用档位；能力门只会使用 ≤ 锁定档且真实就绪的能力，绝不静默提权。当前版本内置无障碍服务；Shizuku / Root 尚未接入，锁定更高档不会自动获得能力。",
-                    style = MaterialTheme.typography.bodySmall,
+                    "选择助手最多可以使用的权限档。助手只会用到这一档以内、并且已经开启的能力，不会悄悄提权。当前版本已接入「读取屏幕」；更高档位尚未接入，选了也不会自动获得能力。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (tier in CapabilityTier.entries) {
                         ClawPill(
-                            text = if (capabilityTierLock == tier) "已锁定 · ${tier.label}" else tier.label,
+                            text = if (capabilityTierLock == tier) "已锁定 · ${tier.plainLabel()}" else tier.plainLabel(),
                             selected = capabilityTierLock == tier,
                             onClick = { viewModel.setCapabilityTierLock(tier) },
                             modifier = Modifier.fillMaxWidth(),
@@ -904,10 +1109,22 @@ fun HubSettingsScreen(
                     }
                 }
                 Text(
-                    "已就绪：${capabilitySnapshot.available.sortedBy { it.level }.joinToString(" / ") { it.label }}。工具被拦截时：tier_locked = 固定档未就绪（先显式提升档位）；missing_permission = 档位允许但权限/服务未开启（只提示授予权限）。",
-                    style = MaterialTheme.typography.labelSmall,
+                    "档位从低到高：仅文字 → 读取屏幕 → 更高系统权限 → 最高权限。",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    "已就绪：$availableTierText。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (showDeveloperOptions) {
+                    Text(
+                        "工具被拦截时：tier_locked = 已锁定档位未就绪（先显式提升档位）；missing_permission = 档位允许但权限/服务未开启（只提示授予权限）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         )
     }
@@ -926,7 +1143,7 @@ fun HubSettingsScreen(
             text = {
                 Text(
                     text = crashDialogText,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
@@ -942,7 +1159,7 @@ fun HubSettingsScreen(
         ClawDialog(
             onDismissRequest = { showMcpClientDialog = false },
             icon = Icons.Rounded.Public,
-            title = "MCP 客户端",
+            title = if (showDeveloperOptions) "MCP 客户端" else "外部工具服务",
             confirmLabel = "保存并连接",
             onConfirm = {
                 if (mcpNameInput.isNotBlank()) {
@@ -952,9 +1169,9 @@ fun HubSettingsScreen(
                         url = mcpUrlInput,
                         command = mcpCommandInput,
                         token = mcpTokenInput,
-                        tokenMode = mcpTokenModeInput,
-                        tokenParam = mcpTokenParamInput,
-                        headersText = mcpHeadersInput
+                        tokenMode = if (showDeveloperOptions) mcpTokenModeInput else "bearer",
+                        tokenParam = if (showDeveloperOptions) mcpTokenParamInput else "",
+                        headersText = if (showDeveloperOptions) mcpHeadersInput else ""
                     )
                     mcpNameInput = ""
                     mcpUrlInput = ""
@@ -975,16 +1192,20 @@ fun HubSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        "连接外部 MCP 服务（http / SSE / stdio），工具以 mcp__服务__工具 注册进助手并默认需要审批。公网 http 携带 Bearer 令牌会被拒绝；跨主机重定向会剥离敏感头。",
-                        style = MaterialTheme.typography.bodySmall,
+                        "连接外部工具服务后，它的工具会出现在助手里，默认每次使用前都需要你同意。",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (t in listOf("http", "sse", "stdio")) {
+                        for ((value, label) in listOf(
+                            "http" to if (showDeveloperOptions) "http" else "网址",
+                            "sse" to if (showDeveloperOptions) "sse" else "实时通道",
+                            "stdio" to if (showDeveloperOptions) "stdio" else "本地命令"
+                        )) {
                             ClawPill(
-                                text = t,
-                                selected = mcpTransportInput == t,
-                                onClick = { mcpTransportInput = t },
+                                text = label,
+                                selected = mcpTransportInput == value,
+                                onClick = { mcpTransportInput = value },
                                 modifier = Modifier.weight(1f),
                                 fillWidth = true
                             )
@@ -1011,10 +1232,24 @@ fun HubSettingsScreen(
                             onValueChange = { mcpUrlInput = it },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            label = { Text(if (mcpTransportInput == "sse") "SSE 地址（…/sse）" else "MCP 地址（https://… 或本机 http://…）") }
+                            label = {
+                                Text(
+                                    when {
+                                        showDeveloperOptions && mcpTransportInput == "sse" -> "SSE 地址（…/sse）"
+                                        showDeveloperOptions -> "MCP 地址（https://… 或本机 http://…）"
+                                        mcpTransportInput == "sse" -> "实时通道地址"
+                                        else -> "服务地址（https://… 或本机 http://…）"
+                                    }
+                                )
+                            }
                         )
                     }
-                    if (mcpTransportInput != "stdio") {
+                    if (mcpTransportInput != "stdio" && showDeveloperOptions) {
+                        Text(
+                            "令牌传递方式（公网 http 携带 Bearer 令牌会被拒绝；跨主机重定向会剥离敏感头）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             for (mode in listOf("bearer", "basic", "header", "query")) {
                                 ClawPill(
@@ -1041,27 +1276,38 @@ fun HubSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("自定义请求头（每行 Name: Value，可空）") }
                         )
+                    }
+                    if (mcpTransportInput != "stdio") {
                         OutlinedTextField(
                             value = mcpTokenInput,
                             onValueChange = { mcpTokenInput = it },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            label = { Text("令牌（${mcpTokenModeInput}；可空，仅保存在 Keystore）") },
+                            label = {
+                                Text(
+                                    if (showDeveloperOptions) "令牌（${mcpTokenModeInput}；可空，仅保存在 Keystore）"
+                                    else "访问口令（选填，加密保存）"
+                                )
+                            },
                             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
                         )
                     }
                     if (mcpClientConfigs.isNotEmpty()) {
                         Text(
                             "已配置服务（保存并连接后会重新连接）",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         mcpClientConfigs.forEach { cfg ->
                             val status = mcpClientStatuses[cfg.name]
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "${cfg.name} · ${cfg.transport} · ${mcpStatusLabel(cfg, status)}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = if (showDeveloperOptions) {
+                                        "${cfg.name} · ${cfg.transport} · ${mcpStatusLabel(cfg, status)}"
+                                    } else {
+                                        "${cfg.name} · ${mcpStatusLabel(cfg, status)}"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1107,6 +1353,14 @@ fun HubSettingsScreen(
             }
         )
     }
+}
+
+/** 档位在界面上的大白话名称（避免直接暴露 Shizuku / Root 等术语）。 */
+private fun CapabilityTier.plainLabel(): String = when (this) {
+    CapabilityTier.STANDARD -> "标准"
+    CapabilityTier.ACCESSIBILITY -> "读取屏幕"
+    CapabilityTier.SHIZUKU -> "更高系统权限"
+    CapabilityTier.ROOT -> "最高权限"
 }
 
 /** 把 MCP 客户端状态翻译成用户可读文案（UX-3 / UX-9：状态实时来自 StateFlow，缺失时显示连接中/已停用）。 */

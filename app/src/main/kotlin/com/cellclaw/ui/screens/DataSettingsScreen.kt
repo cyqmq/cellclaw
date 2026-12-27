@@ -53,7 +53,11 @@ fun DataSettingsScreen(
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use {
                             it.write(payload.toByteArray(Charsets.UTF_8))
-                        }
+                        } ?: error("无法写入所选位置")
+                    }.onSuccess {
+                        viewModel.notifyMessage("备份已导出到所选文件")
+                    }.onFailure {
+                        viewModel.notifyMessage("导出失败：${it.message ?: "无法写入文件"}")
                     }
                 }
             }
@@ -70,7 +74,13 @@ fun DataSettingsScreen(
                         context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     }.getOrNull()?.toString(Charsets.UTF_8)
                 }
-                if (text != null) viewModel.restoreBackup(text)
+                if (text == null) {
+                    viewModel.notifyMessage("读取备份文件失败")
+                } else {
+                    val error = viewModel.restoreBackup(text)
+                    viewModel.notifyMessage(error ?: "备份已恢复：个人资料、主题与新增模型已生效")
+                    if (error == null) viewModel.refreshStats()
+                }
             }
         }
     }
