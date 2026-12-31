@@ -114,6 +114,9 @@ dependencies {
     implementation(libs.activity.compose)
     debugImplementation(libs.compose.ui.tooling)
 
+    // Markdown
+    implementation(libs.markdown.renderer.m3)
+
     // Lifecycle
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

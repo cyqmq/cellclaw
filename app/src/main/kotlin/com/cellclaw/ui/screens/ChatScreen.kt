@@ -2141,10 +2141,8 @@ fun ChatBubble(message: ChatMessage) {
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 ) {
-                    Text(
-                        text = message.content,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyMedium,
+                    ClawMarkdown(
+                        content = message.content,
                         modifier = Modifier
                             .widthIn(max = 310.dp)
                             .padding(horizontal = 14.dp, vertical = 10.dp)
